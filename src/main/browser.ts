@@ -53,6 +53,7 @@ import { acceleratorFor, acceleratorLabel, linuxAccelerator } from '@shared/shor
 import { DEFAULT_THEME, themeAccent } from '@shared/theme'
 import {
   IPC,
+  LITTLE_BAR,
   type Command,
   type OverlayMode,
   type PermissionPrompt,
@@ -122,6 +123,8 @@ import { CAPTURE_TARGETS_SCRIPT, captureArea, captureFullPage, pngWithDensity, t
 const DEV_BAR_HEIGHT = 40
 /** Where the traffic lights sit in the sidebar's top row. */
 const TRAFFIC_LIGHTS = { x: 17, y: 17 }
+/** A Little Window's traffic lights, in its bar (LITTLE_BAR). */
+const LITTLE_LIGHTS = { x: 16, y: 16 }
 /** The compact-mode peek card's inset from the window edge (overlay.css .peek-card). */
 const PEEK_INSET = 6
 const MIN_SIDEBAR = 190
@@ -620,8 +623,12 @@ function makeSpace(name: string, icon: string, theme: SpaceTheme = DEFAULT_THEME
  * palette, toasts and popovers. Renderers only display snapshots of this
  * state and send commands back.
  */
-/** main: the persistent window; blank: temporary tabs, shared sign-ins; private: throwaway session. */
-export type BrowserKind = 'main' | 'blank' | 'private'
+/**
+ * main: the persistent window; blank: temporary tabs, shared sign-ins; private: throwaway session;
+ * little: a Little Window, one page with a slim bar over it (links from other apps, ⌥⌘N), as Arc's
+ * Little Arc. Its "Open in" button moves the page, still running, into the main window.
+ */
+export type BrowserKind = 'main' | 'blank' | 'private' | 'little'
 
 /**
  * What a new window starts from: the size and sidebar of the window you were in and,
@@ -907,13 +914,14 @@ export class Browser {
       this.activeSpaceId = space.id
       this.sidebarWidth = DEFAULT_SIDEBAR
       this.compact = false
-    } else if (kind === 'blank' && seed?.spaces?.length) {
+    } else if ((kind === 'blank' || kind === 'little') && seed?.spaces?.length) {
       this.spaces = seed.spaces
-      this.tabs = seed.essentials ?? []
+      // A Little Window has its one page, not Essentials.
+      this.tabs = kind === 'little' ? [] : (seed.essentials ?? [])
       this.activeSpaceId = seed.activeSpaceId ?? seed.spaces[0].id
       this.sidebarWidth = seed.sidebarWidth
-      this.compact = seed.compact
-    } else if (kind === 'blank') {
+      this.compact = kind === 'little' ? false : seed.compact
+    } else if (kind === 'blank' || kind === 'little') {
       const space = makeSpace('New Window', '🪟', DEFAULT_THEME, DEFAULT_PROFILE)
       this.spaces = [space]
       this.tabs = []
@@ -1002,17 +1010,18 @@ export class Browser {
     const uiPrefs = { preload, contextIsolation: true, sandbox: true, partition: 'zepper-ui' }
 
     this.systemFrame = process.platform !== 'darwin' && this.settings.systemTitleBar
+    const little = this.kind === 'little'
     this.win = new BrowserWindow({
       ...this.initialBounds(),
-      minWidth: 640,
-      minHeight: 495,
+      minWidth: little ? 400 : 640,
+      minHeight: little ? 320 : 495,
       show: false,
       ...(process.platform === 'darwin'
         ? {
             titleBarStyle: 'hidden',
             // Let the first click on an inactive window hit the button under it.
             acceptFirstMouse: true,
-            trafficLightPosition: TRAFFIC_LIGHTS,
+            trafficLightPosition: little ? LITTLE_LIGHTS : TRAFFIC_LIGHTS,
             vibrancy: 'sidebar',
             visualEffectState: 'followWindow',
             backgroundColor: '#00000000'
@@ -1135,6 +1144,8 @@ export class Browser {
       const restore = this.restoreTabId && this.tab(this.restoreTabId)
       if (initialUrl) this.openTab(initialUrl)
       else if (restore) this.activateTab(restore.id)
+      // A Little Window opened on its own (⌥⌘N): where to?
+      else if (this.kind === 'little') this.openPalette('current')
       // First launch: the welcome and setup, once the window has settled.
       if (this.kind === 'main' && !this.settings.onboarded) setTimeout(() => this.handle({ type: 'ui.openOnboarding' }), 600)
       // Reloaded later (or after a crash), the overlay starts empty: nothing of it may stay over the window.
@@ -1621,6 +1632,11 @@ export class Browser {
    * screen), otherwise a comfortable default; other windows cascade from the default.
    */
   private initialBounds(): Partial<Rectangle> {
+    // A Little Window: small, in the middle of the screen you're on.
+    if (this.kind === 'little') {
+      const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
+      return { width: Math.min(760, area.width - 40), height: Math.min(820, area.height - 40) }
+    }
     // Where it was last time (a window coming back), or cascaded from the window it came from.
     const saved = this.savedWindow?.bounds ?? (this.seed && { ...this.seed.bounds, x: this.seed.bounds.x + 24, y: this.seed.bounds.y + 24 })
     if (saved && saved.width >= 640 && saved.height >= 495) {
@@ -1651,7 +1667,47 @@ export class Browser {
   }
 
   /** What a new window opened from this one starts with (see WindowSeed). */
-  seedForNewWindow(includeSpaces: boolean): WindowSeed {
+  /** The space in the window this one's spaces were copied from (a Little Window's), or the same one. */
+  originalSpaceId(spaceId: string): string {
+    const copied = Object.entries(this.seed?.spaceIds ?? {}).find(([, copy]) => copy === spaceId)
+    return copied?.[0] ?? spaceId
+  }
+
+  /**
+   * A Little Window's page goes to your main window, still running, into a space there (the one this
+   * window's sign-ins come from, unless you chose another), and the Little Window closes.
+   */
+  private openLittleInWindow(spaceId?: string): void {
+    const tab = this.tab(this.activeTabId)
+    if (this.kind !== 'little' || !tab) return
+    this.hub.moveLittleTab(this, tab.id, spaceId ?? this.originalSpaceId(tab.spaceId ?? this.activeSpaceId))
+  }
+
+  /** The spaces a Little Window's page can go to: your main window's. */
+  private littleSpaceMenu(anchor: Rect): void {
+    const spaces = this.hub.routeSpaces()
+    const current = this.originalSpaceId(this.activeSpaceId)
+    this.popup(
+      spaces.map((space) => ({
+        label: `${space.icon}  ${space.name}`,
+        type: 'checkbox' as const,
+        checked: space.id === current,
+        click: () => this.openLittleInWindow(space.id)
+      })),
+      anchor
+    )
+  }
+
+  hasSpace(spaceId: string): boolean {
+    return !!this.space(spaceId)
+  }
+
+  /** The spaces you have, for routes and Little Windows: id, name and icon. */
+  spaceList(): { id: string; name: string; icon: string }[] {
+    return this.spaces.map(({ id, name, icon }) => ({ id, name, icon }))
+  }
+
+  seedForNewWindow(includeSpaces: boolean, spaceId?: string): WindowSeed {
     const bounds = this.win.getNormalBounds()
     const base = { bounds, sidebarWidth: this.sidebarWidth, compact: this.compact }
     if (!includeSpaces || this.spaces.length === 0) return base
@@ -1672,7 +1728,8 @@ export class Browser {
           emoji: t.emoji
         })
       )
-    return { ...base, spaces, activeSpaceId: ids.get(this.activeSpaceId) ?? spaces[0].id, essentials, spaceIds: Object.fromEntries(ids) }
+    const active = ids.get(spaceId ?? this.activeSpaceId) ?? ids.get(this.activeSpaceId) ?? spaces[0].id
+    return { ...base, spaces, activeSpaceId: active, essentials, spaceIds: Object.fromEntries(ids) }
   }
 
   session(): Session {
@@ -2044,6 +2101,12 @@ export class Browser {
         this.setOverlayMode('full')
         this.overlay.webContents.focus()
         return this.emit({ type: 'history.open' }, 'overlay')
+      case 'little.open':
+        return void this.hub.openLittleWindow(undefined, this.originalSpaceId(this.activeSpaceId))
+      case 'little.openInWindow':
+        return this.openLittleInWindow(command.spaceId)
+      case 'little.spaceMenu':
+        return this.littleSpaceMenu(command.anchor)
       case 'ui.openArchive':
         this.setOverlayMode('full')
         this.overlay.webContents.focus()
@@ -2166,6 +2229,11 @@ export class Browser {
 
   /** Opens a URL in a new normal tab at the top of a space's list (newest first). */
   openTab(url: string, options: { spaceId?: string; background?: boolean; afterTabId?: string } = {}): Tab {
+    // A Little Window has one page: others it opens (a link to a new tab, say) go to your main window.
+    if (this.kind === 'little' && this.tabs.length > 0) {
+      this.hub.openInMainWindow(url, this.originalSpaceId(this.activeSpaceId), options.background ?? false)
+      return makeTab({ kind: 'normal', url, spaceId: this.activeSpaceId })
+    }
     const tab = makeTab({ kind: 'normal', url, spaceId: options.spaceId ?? this.activeSpaceId })
     this.insertNormalTab(tab, options.afterTabId)
     if (options.background) {
@@ -2672,6 +2740,8 @@ export class Browser {
       else this.clearActiveTab()
     }
     this.broadcast()
+    // A Little Window goes with its page.
+    if (this.kind === 'little' && this.tabs.length === 0 && !this.win.isDestroyed()) this.win.close()
   }
 
   private unloadPinned(tab: Tab, reset: boolean): void {
@@ -5453,6 +5523,8 @@ export class Browser {
   // Overlay: command palette, toasts, popovers
 
   private openPalette(mode: 'new' | 'current' | 'split'): void {
+    // A Little Window's command bar goes somewhere else in its one page.
+    if (this.kind === 'little') mode = 'current'
     this.paletteOpen = true
     this.broadcast()
     this.setOverlayMode('full')
@@ -5548,6 +5620,7 @@ export class Browser {
    */
   private placeTrafficLights(): void {
     if (process.platform !== 'darwin' || !this.lightsShown || this.win.isDestroyed() || this.win.isFullScreen()) return
+    if (this.kind === 'little') return this.win.setWindowButtonPosition(LITTLE_LIGHTS)
     const inset = this.peeking ? PEEK_INSET : 0
     let x = TRAFFIC_LIGHTS.x + inset
     if (this.settings.sidebarPosition === 'right') {
@@ -6941,6 +7014,10 @@ export class Browser {
     const [width, height] = this.win.getContentSize()
     if (this.htmlFullscreen) return { x: 0, y: 0, width, height }
     const gap = this.settings.contentGap
+    // A Little Window: its bar along the top, the page under it.
+    if (this.kind === 'little') {
+      return { x: gap, y: LITTLE_BAR, width: Math.max(0, width - 2 * gap), height: Math.max(0, height - LITTLE_BAR - gap) }
+    }
     // Compact mode keeps a sliver at the sidebar's edge for the hover reveal, even with no gap.
     const edge = this.settings.compactRevealOnHover ? Math.max(gap, MIN_REVEAL_EDGE) : gap
     const sidebar = this.compact ? edge : this.sidebarWidth
@@ -7178,6 +7255,7 @@ export class Browser {
       adblockEnabled: this.adblock.isEnabled(),
       settings: this.settings,
       kind: this.kind,
+      routeSpaces: this.hub.routeSpaces(),
       widevine: this.hub.widevine,
       downloads: this.hub.downloads.list(this.kind === 'private', this.profileId()),
       paletteOpen: this.paletteOpen,

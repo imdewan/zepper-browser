@@ -65,6 +65,7 @@ export const SHORTCUT_COMMANDS: ShortcutCommand[] = [
   { id: 'newTab', label: 'New Tab', group: 'File', mac: '⌘T' },
   { id: 'newWindow', label: 'New Window', group: 'File', mac: '⌘N' },
   { id: 'newPrivateWindow', label: 'New Private Window', group: 'File', mac: '⇧⌘N' },
+  { id: 'newLittleWindow', label: 'New Little Window', group: 'File', mac: '⌥⌘N' },
   { id: 'openLocation', label: 'Open Location', group: 'File', mac: '⌘L' },
   { id: 'openFile', label: 'Open File', group: 'File', mac: '⌘O' },
   { id: 'closeTab', label: 'Close Tab', group: 'File', mac: '⌘W' },

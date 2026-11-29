@@ -201,6 +201,118 @@
   transition: width 0.25s ease-out;
 }
 
+/* ---- Little Window ------------------------------------------------------ */
+
+/* Its bar over the page: the traffic lights, the page (click to go elsewhere), Copy Link and "Open in". */
+.little-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--content-top);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px 0 82px;
+}
+
+/* Linux: Zepper's own window buttons sit at its end; no traffic lights at the start. */
+[data-platform='linux'] .little-bar {
+  padding-left: 10px;
+}
+
+.little-page {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  border-radius: 8px;
+  color: var(--text);
+  text-align: left;
+}
+
+.little-page:hover {
+  background: var(--hover);
+}
+
+.little-title,
+.little-host {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.little-title {
+  flex: 0 1 auto;
+  font-size: 13px;
+  font-weight: 550;
+}
+
+.little-host {
+  flex: 0 100 auto;
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.little-button {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  color: var(--text-2);
+}
+
+.little-button:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+/* "Open in Work": solid, in the space's colour, with a chevron for another space. */
+.little-open {
+  flex: none;
+  display: flex;
+  height: 30px;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--accent);
+  color: #fff;
+}
+
+.little-open button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #fff;
+  white-space: nowrap;
+}
+
+.little-open button:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.little-open-icon {
+  font-size: 13px;
+}
+
+.little-open .little-open-more {
+  padding: 0 8px;
+  border-left: 1px solid rgba(255, 255, 255, 0.28);
+}
+
+/* The loading bar sits where the bar meets the page. */
+.window[data-little='true'] .loading-pill {
+  top: calc(var(--content-top) - 4px);
+}
+
 /* ---- Sidebar ------------------------------------------------------------- */
 
 .sidebar {

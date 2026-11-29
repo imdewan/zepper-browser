@@ -51,6 +51,7 @@ The **main process owns all state**. Renderers never change it directly:
 - **The main window** is persisted (`zepper-state.json`): spaces, tabs, folders, splits, sidebar width and window bounds.
 - **New windows** (⌘N) open on the current space (its look and sign-ins) with no tabs, at the size of the window you're in. They aren't saved. Closing the main window leaves other windows open; ⌘N then brings the main window back.
 - **Private windows** get an in-memory session that is cleared when the window closes.
+- **Little Windows** (`BrowserKind` `'little'`, ⌥⌘N, or a link Air Traffic Control sends there) hold one page under a slim bar (`chrome/LittleBar.tsx`) instead of the sidebar. They aren't saved, new tabs they open go to the main window, and "Open in" moves the page, still running, into a space there (`Hub.moveLittleTab`, the same `releaseTab`/`adoptTab` as dragging a tab between windows).
 
 ### Sessions and profiles
 

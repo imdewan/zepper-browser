@@ -2,13 +2,14 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { AnimatePresence, MotionConfig, motion } from 'motion/react'
 import { prefersDarkUi, themeAccent, themeBackground } from '@shared/theme'
 import type { Settings } from '@shared/settings'
-import type { Rect, Snapshot, SpaceTheme, Tab } from '@shared/types'
+import { LITTLE_BAR, type Rect, type Snapshot, type SpaceTheme, type Tab } from '@shared/types'
 import { zepper } from '../bridge'
 import { IconPrivate } from '../icons'
 import { useSnapshot, useSystemDark } from '../useSnapshot'
 import logo from '../assets/logo.png'
 import { YOUR_COMPUTER, cx, isLinux, isMac } from '../util'
 import { DeveloperLayer } from './DeveloperBar'
+import { LittleBar } from './LittleBar'
 import { Sidebar } from './Sidebar'
 
 export const GRAIN =
@@ -20,6 +21,18 @@ export function layoutVars(snapshot: Snapshot, sidebarWidth: number, accent: str
   const showSidebar = !snapshot.compact && !snapshot.fullscreen
   const right = s.sidebarPosition === 'right'
   const side = showSidebar ? sidebarWidth : s.contentGap
+  // A Little Window: its bar along the top, the page under it (Browser.contentBounds).
+  if (snapshot.kind === 'little') {
+    return {
+      '--gap': `${s.contentGap}px`,
+      '--radius': `${s.cornerRadius}px`,
+      '--sidebar-w': '0px',
+      '--content-left': `${s.contentGap}px`,
+      '--content-right': `${s.contentGap}px`,
+      '--content-top': `${LITTLE_BAR}px`,
+      ...(accent ? { '--accent': accent } : {})
+    } as React.CSSProperties
+  }
   return {
     '--gap': `${s.contentGap}px`,
     '--radius': `${s.cornerRadius}px`,
@@ -70,7 +83,8 @@ export function App(): React.JSX.Element | null {
   const accent = themeAccent(space.theme)
   const activeTab = snapshot.tabs.find((t) => t.id === snapshot.activeTabId) ?? null
   const sidebarWidth = dragWidth ?? snapshot.sidebarWidth
-  const showSidebar = !snapshot.compact && !snapshot.fullscreen
+  const little = snapshot.kind === 'little'
+  const showSidebar = !little && !snapshot.compact && !snapshot.fullscreen
 
   return (
     <MotionConfig reducedMotion={snapshot.settings.reduceMotion ? 'always' : 'never'}>
@@ -79,6 +93,7 @@ export function App(): React.JSX.Element | null {
         data-ui={dark ? 'dark' : 'light'}
         data-focused={snapshot.focused}
         data-compact={!showSidebar}
+        data-little={little}
         data-animating={animating}
         // Linux without the desktop's title bar: Zepper rounds the window's corners itself.
         data-rounded={isLinux && !snapshot.systemTitleBar && !snapshot.maximizedWindow && !snapshot.fullScreenWindow}
@@ -88,6 +103,7 @@ export function App(): React.JSX.Element | null {
         {/* Linux has no system material to see through: the window is solid there. */}
         <Background theme={space.theme} spaceKey={space.id} transparency={isLinux ? 0 : snapshot.settings.transparency} />
         <div className="drag-strip drag" />
+        {little && <LittleBar snapshot={snapshot} tab={activeTab} />}
         <AnimatePresence initial={false}>
           {showSidebar && (
             <motion.div
@@ -102,7 +118,7 @@ export function App(): React.JSX.Element | null {
             </motion.div>
           )}
         </AnimatePresence>
-        {snapshot.compact && !snapshot.fullscreen && snapshot.settings.compactRevealOnHover && (
+        {!little && snapshot.compact && !snapshot.fullscreen && snapshot.settings.compactRevealOnHover && (
           <div className="edge-hotzone" onMouseEnter={() => zepper.send({ type: 'ui.peekSidebar', show: true })} />
         )}
         {snapshot.panes.length > 1 ? (

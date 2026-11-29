@@ -377,7 +377,7 @@ export class Hub {
 
   /** Whether another window would come back next time; private ones don't count, as in Chrome. */
   hasOtherWindows(browser: Browser): boolean {
-    return [...this.browsers].some((other) => other !== browser && other.kind !== 'private')
+    return [...this.browsers].some((other) => other !== browser && other.kind !== 'private' && other.kind !== 'little')
   }
 
   windowClosed(browser: Browser): void {
@@ -442,8 +442,8 @@ export class Hub {
   /** The focused window that isn't private (extensions and "open in new tab" from other apps). */
   focusedNormal(): Browser {
     const focused = this.focused()
-    if (focused && focused.kind !== 'private') return focused
-    return this.main ?? [...this.browsers].find((b) => b.kind !== 'private') ?? this.openWindow('main')
+    if (focused && focused.kind !== 'private' && focused.kind !== 'little') return focused
+    return this.normalWindow()
   }
 
   /** Before quitting: every window's pages close themselves (see Browser.closePagesGently). */
@@ -543,6 +543,44 @@ export class Hub {
   /** Opens a link or file from another app in the window you're using. */
   openUrl(url: string): void {
     this.focusedNormal().openFromOutside(url)
+  }
+
+  /** The window Zepper keeps: the main one, or another of yours (not private, not a Little Window), or the main one again. */
+  private normalWindow(): Browser {
+    return this.main ?? [...this.browsers].find((b) => b.kind === 'blank') ?? this.openWindow('main')
+  }
+
+  /** Your spaces, for Air Traffic Control's routes and a Little Window's "Open in": the main window's. */
+  routeSpaces(): { id: string; name: string; icon: string }[] {
+    return (this.main ?? [...this.browsers].find((b) => b.kind === 'blank'))?.spaceList() ?? []
+  }
+
+  /**
+   * A Little Window (⌥⌘N, or a link a route sends there), with the sign-ins of one of your spaces (the
+   * one you're in, unless a space is given). Without a page, it starts on the command bar.
+   */
+  openLittleWindow(url?: string, spaceId?: string): Browser {
+    const from = this.main ?? [...this.browsers].find((b) => b.kind === 'blank')
+    const browser = new Browser(this, 'little', session.defaultSession, from?.seedForNewWindow(true, spaceId))
+    this.browsers.add(browser)
+    browser.start(url)
+    return browser
+  }
+
+  /** A page a Little Window opened in a new tab: in your main window, in a space of yours if it's there. */
+  openInMainWindow(url: string, spaceId: string, background: boolean): void {
+    const to = this.normalWindow()
+    to.openTab(url, { spaceId: to.hasSpace(spaceId) ? spaceId : undefined, background })
+    if (!background) to.focusWindow()
+  }
+
+  /** A Little Window's page moves to your main window, still running, into a space there; the Little Window closes. */
+  moveLittleTab(from: Browser, tabId: string, spaceId: string): void {
+    const to = this.normalWindow()
+    const moving = from.releaseTab(tabId)
+    if (!moving) return
+    to.adoptTab(moving, to.hasSpace(spaceId) ? spaceId : to.currentSpaceId(), null)
+    if (!from.window().isDestroyed()) from.window().close()
   }
 
   /**

@@ -211,8 +211,10 @@ export interface Snapshot {
   systemTitleBar: boolean
   adblockEnabled: boolean
   settings: Settings
-  /** Window type: the main window, a temporary window, or a private window. */
-  kind: 'main' | 'blank' | 'private'
+  /** The window's kind (see BrowserKind): a Little Window shows its bar instead of the sidebar. */
+  kind: 'main' | 'blank' | 'private' | 'little'
+  /** Your spaces, for Air Traffic Control's routes and a Little Window's "Open in": the main window's. */
+  routeSpaces: { id: string; name: string; icon: string }[]
   widevine: WidevineStatus
   downloads: DownloadEntry[]
   folders: Folder[]
@@ -695,6 +697,12 @@ export type Command =
   | { type: 'ui.openHistory' }
   /** History's Archived Tabs (see auto archive in Settings › Tabs). */
   | { type: 'ui.openArchive' }
+  /** A Little Window (⌥⌘N), on the command bar. */
+  | { type: 'little.open' }
+  /** A Little Window's page goes to your main window: into a space there, or the one its sign-ins come from. */
+  | { type: 'little.openInWindow'; spaceId?: string }
+  /** The spaces a Little Window's page can go to, as a menu under its "Open in" button. */
+  | { type: 'little.spaceMenu'; anchor: Rect }
   /** Opens an archived tab again, where it was, and takes it out of the archive. */
   | { type: 'archive.restore'; id: string }
   | { type: 'archive.remove'; id: string }
@@ -987,6 +995,9 @@ export interface ArchivedTab {
   spaceId: string | null
   archivedAt: number
 }
+
+/** A Little Window's bar over its page, in pixels (the page starts under it). */
+export const LITTLE_BAR = 44
 
 export const IPC = {
   swipe: 'zepper:swipe',

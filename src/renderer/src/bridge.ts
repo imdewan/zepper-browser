@@ -154,6 +154,7 @@ function createMock(): ZepperApi {
     adblockEnabled: true,
     settings: DEFAULT_SETTINGS,
     kind: 'main',
+    routeSpaces: [],
     widevine: { state: 'off', version: null },
     downloads: [],
     paletteOpen: false,
