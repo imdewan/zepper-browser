@@ -776,6 +776,8 @@ export type UiEvent =
     }
   /** The address of the link you're pointing at, at most maxWidth wide; null when it goes. */
   | { type: 'link.status'; url: string | null; maxWidth: number }
+  /** How far a tab's page has loaded (0–1), as it loads; 1 when it's done. */
+  | { type: 'tab.progress'; tabId: string; progress: number }
   | { type: 'palette.open'; mode: 'new' | 'current' | 'split'; currentUrl: string | null }
   /** Capture mode (⇧⌘2): the page's area and its elements (window coordinates) for hover snapping. */
   | { type: 'capture.start'; page: Rect; targets: Rect[]; scrolls: boolean }

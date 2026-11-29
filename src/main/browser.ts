@@ -112,6 +112,7 @@ import { tidyGroups } from './tidy'
 import { AiError, intelligence } from './ai'
 import { resolveInput, searchEngineName, searchUrl, setSearchEngine, stripHash, stripTracking } from './url'
 import { nextZoom } from './zoom'
+import { watchLoadProgress } from './load-progress'
 import { applyChanges, toRecords, type Change, type SharedRecord } from './sync-model'
 import type { DeviceRecord, SpaceRecord } from '@shared/sync-protocol'
 import { desktopPicture, fileTypeIcon, requestLocationAccess } from './native'
@@ -4677,8 +4678,11 @@ export class Browser {
       listening.push([event, listener])
       return wc
     }) as WebContents['once']
+    // How far its page has loaded, for the bar above it.
+    const stopProgress = watchLoadProgress(wc, (progress) => this.emit({ type: 'tab.progress', tabId, progress }, 'chrome'))
     this.unwire.set(tabId, () => {
       for (const [event, listener] of listening) wc.removeListener(event as never, listener as never)
+      stopProgress()
     })
     const update = (patch: Partial<Tab>): void => {
       // Quick View's tab isn't in the sidebar, but its card shows its title and icon.

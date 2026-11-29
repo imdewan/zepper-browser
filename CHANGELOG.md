@@ -8,6 +8,10 @@ Notable changes to Zepper. The format follows [Keep a Changelog](https://keepach
 
 - **Search in Settings.** A search field at the top of Settings' sidebar, ready to type in as Settings opens, finds settings in every section as you type: by their names, what they say and their choices ("dark" finds Theme, "netflix" Widevine, "french" Translate into), and shortcuts by their keys ("⌘T"). What it finds is listed under each section's name (which opens the section), with the words it found marked, and works right there; the sections it found nothing in are greyed. Esc clears it.
 
+### Changed
+
+- **The loading bar shows how far a page has loaded** instead of pulsing: it starts as the page is asked for, moves on as the site answers, the page is read and its images, scripts and data arrive, and fills when it's done.
+
 ## [0.2.3] - 2026-11-25
 
 ### Fixed

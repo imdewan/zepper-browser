@@ -180,28 +180,25 @@
 }
 
 /* Slim pill centred in the gap above the page, with breathing room on both sides. */
+/* How far the page has loaded: a track in the gap above it, filling from the left. */
 .loading-pill {
   position: absolute;
   top: calc(var(--content-top) / 2);
   left: calc(var(--content-left) + (100vw - var(--content-left) - var(--content-right)) / 2);
-  width: 64px;
+  width: 96px;
   height: 3px;
   translate: -50% -50%;
   border-radius: 100px;
-  background: color-mix(in srgb, var(--accent), var(--text) 45%);
-  animation: pill-pulse 1s ease-in-out infinite alternate;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--text) 14%, transparent);
   pointer-events: none;
 }
 
-@keyframes pill-pulse {
-  from {
-    scale: 0.85 1;
-    opacity: 0.6;
-  }
-  to {
-    scale: 0.95 1;
-    opacity: 1;
-  }
+.loading-pill-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 0.25s ease-out;
 }
 
 /* ---- Sidebar ------------------------------------------------------------- */

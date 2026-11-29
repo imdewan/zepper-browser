@@ -37,6 +37,7 @@ import { tidyMode, type TidyMode } from './tidy'
 import { intelligence } from './ai'
 import { ZoomLevels } from './zoom'
 import { SECURE_DNS_SERVERS } from '@shared/settings'
+import { attachLoadProgress } from './load-progress'
 import type { SettingsStore } from './settings-store'
 import { CertificateStore } from './site'
 import { PASSWORDS_CHANNEL, type PageMessage } from './autofill'
@@ -496,6 +497,7 @@ export class Hub {
     const { certificates, adblock, settings } = this.services
     certificates.attach(ses)
     adblock.attachSession(ses)
+    attachLoadProgress(ses)
     ses.registerPreloadScript({ type: 'frame', filePath: join(__dirname, '../preload/page.js') })
     ses.registerPreloadScript({ type: 'service-worker', filePath: join(__dirname, '../preload/service-worker.js') })
     ses.webRequest.onBeforeSendHeaders((details, callback) => {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { AnimatePresence, MotionConfig, motion } from 'motion/react'
 import { prefersDarkUi, themeAccent, themeBackground } from '@shared/theme'
 import type { Settings } from '@shared/settings'
@@ -179,18 +179,59 @@ function ContentCard({ tab, isPrivate, quiet }: { tab: Tab | null; isPrivate: bo
           </div>
         )}
       </div>
-      <AnimatePresence>
-        {tab?.loading && (
-          <motion.div
-            className="loading-pill"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 0.8 }}
-            exit={{ opacity: 0, scaleX: 0.8, transition: { duration: 0.3 } }}
-            transition={{ duration: 0.4 }}
-          />
-        )}
-      </AnimatePresence>
+      <LoadingBar tab={tab} />
     </>
+  )
+}
+
+/** How far each tab's page has loaded (0–1), as the main process tells it (load-progress.ts). */
+const loadProgress = new Map<string, number>()
+const progressListeners = new Set<() => void>()
+zepper.onEvent((event) => {
+  if (event.type !== 'tab.progress') return
+  loadProgress.set(event.tabId, event.progress)
+  for (const listener of progressListeners) listener()
+})
+const onProgress = (listener: () => void): (() => void) => {
+  progressListeners.add(listener)
+  return () => progressListeners.delete(listener)
+}
+
+/** The bar above the page while it loads: it fills as the page does, shows full for a moment once it's done, then goes. */
+function LoadingBar({ tab }: { tab: Tab | null | undefined }): React.JSX.Element {
+  const id = tab?.id
+  const loading = !!tab?.loading
+  const progress = useSyncExternalStore(onProgress, () => (id ? (loadProgress.get(id) ?? 0) : 0))
+  // Just done (on the same tab, not another one that isn't loading): full for a moment.
+  const [before, setBefore] = useState({ id, loading })
+  const [finishing, setFinishing] = useState(false)
+  if (before.id !== id || before.loading !== loading) {
+    setBefore({ id, loading })
+    setFinishing(before.id === id && before.loading && !loading)
+  }
+  useEffect(() => {
+    if (!finishing) return
+    const timer = setTimeout(() => setFinishing(false), 250)
+    return () => clearTimeout(timer)
+  }, [finishing])
+  const shown = loading || finishing
+  return (
+    <AnimatePresence>
+      {shown && (
+        <motion.div
+          className="loading-pill"
+          role="progressbar"
+          aria-label="Loading"
+          aria-valuenow={Math.round((loading ? progress : 1) * 100)}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0, transition: { duration: 0.3 } }}
+          transition={{ duration: 0.2 }}
+        >
+          <div className="loading-pill-fill" style={{ width: `${(loading ? progress : 1) * 100}%` }} />
+        </motion.div>
+      )}
+    </AnimatePresence>
   )
 }
 
@@ -277,16 +318,7 @@ function SplitPanes({ snapshot }: { snapshot: Snapshot }): React.JSX.Element | n
           }}
         />
       ))}
-      <AnimatePresence>
-        {activeTab?.loading && (
-          <motion.div
-            className="loading-pill"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 0.8 }}
-            exit={{ opacity: 0, transition: { duration: 0.3 } }}
-          />
-        )}
-      </AnimatePresence>
+      <LoadingBar tab={activeTab} />
     </>
   )
 }
