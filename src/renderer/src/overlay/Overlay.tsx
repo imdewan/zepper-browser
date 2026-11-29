@@ -89,6 +89,8 @@ export function Overlay(): React.JSX.Element | null {
         setCapture({ page: event.page, targets: event.targets, scrolls: event.scrolls })
       } else if (event.type === 'capture.result') {
         setCaptureResult({ thumbnail: event.thumbnail, width: event.width, height: event.height, saved: event.saved })
+      } else if (event.type === 'capture.dismissed') {
+        setCaptureResult(null)
       } else if (event.type === 'toast') {
         setToasts((list) => [...list.filter((t) => t.id !== event.toast.id), event.toast])
       } else if (event.type === 'popover.open') {

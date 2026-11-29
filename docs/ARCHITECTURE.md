@@ -44,7 +44,7 @@ The **main process owns all state**. Renderers never change it directly:
 | `sync.ts`, `sync-model.ts`               | Zepper Sync: the main window's spaces, pins and folders, sealed (`shared/sync-protocol.ts`) and sent through the sync server (`shared/sync-relay.ts`, `sync-server/`); see [SYNC.md](SYNC.md) |
 | `persist.ts`, `settings-store.ts`        | Atomic, debounced JSON files under the user data folder                                                                                                                                       |
 | `archive.ts`, `load-progress.ts`         | Archived Tabs (auto archive's, `archive.json`), and how far each page has loaded (its requests counted per session) for the bar above it                                                      |
-| `arc-routes.ts`                          | Reading Arc's Air Traffic Control routes for Settings › Links                                                                                                                                 |
+| `easels.ts`, `arc-routes.ts`             | Easels' items and images (`easels/`), and reading Arc's Air Traffic Control routes for Settings › Links                                                                                       |
 | `devtools-server.ts`                     | Development-only debug endpoint (see below)                                                                                                                                                   |
 
 ### Windows
@@ -53,6 +53,10 @@ The **main process owns all state**. Renderers never change it directly:
 - **New windows** (⌘N) open on the current space (its look and sign-ins) with no tabs, at the size of the window you're in. They aren't saved. Closing the main window leaves other windows open; ⌘N then brings the main window back.
 - **Private windows** get an in-memory session that is cleared when the window closes.
 - **Little Windows** (`BrowserKind` `'little'`, ⌥⌘N, or a link Air Traffic Control sends there) hold one page under a slim bar (`chrome/LittleBar.tsx`) instead of the sidebar. They aren't saved, new tabs they open go to the main window, and "Open in" moves the page, still running, into a space there (`Hub.moveLittleTab`, the same `releaseTab`/`adoptTab` as dragging a tab between windows).
+
+### Easels
+
+An Easel is a pinned tab at `zepper://easel/<id>`. Its view isn't a web page: it loads Zepper's own `easel.html` in the UI session, with only the Easel preload (`preload/easel.ts`), and `Hub` answers its requests (load, save, images, refreshing a capture) only from that page, showing that easel, in its top frame. Images and captures are files in `easels/<id>/`, served by the `zepper-easel` scheme in the UI session only. A capture keeps where it came from (address, the area in CSS pixels, the window's width, its profile), so Refresh loads the page out of sight in that profile and captures the same area again.
 
 ### Sessions and profiles
 

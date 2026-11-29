@@ -1,0 +1,303 @@
+/* An Easel: a sheet of paper with a dot grid, the same in light and dark (what's drawn on it keeps its colours). */
+
+:root {
+  --paper: #ffffff;
+  --dots: rgba(0, 0, 0, 0.12);
+  --ink: #1d1d1f;
+  --ink-2: rgba(29, 29, 31, 0.62);
+  --bar: rgba(255, 255, 255, 0.92);
+  --bar-border: rgba(0, 0, 0, 0.1);
+  --hover: rgba(0, 0, 0, 0.06);
+  --selected: rgba(0, 0, 0, 0.09);
+  --select: #0a84ff;
+}
+
+html,
+body,
+#root {
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.easel {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+}
+
+.easel-surface {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  background-image: radial-gradient(circle, var(--dots) 1.1px, transparent 1.3px);
+}
+
+/* What picks a thin line or an arrow: invisible, wider than what's drawn. */
+.easel-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: stroke;
+}
+
+.easel-shape {
+  pointer-events: visible;
+}
+
+.easel-highlight path:last-child {
+  mix-blend-mode: multiply;
+}
+
+.easel-text {
+  font-family: var(--font);
+  line-height: 1.3;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 2px 0;
+}
+
+.easel-capture {
+  filter: drop-shadow(0 2px 8px rgba(0, 0, 0, 0.16));
+}
+
+.easel-capture-edge {
+  fill: none;
+  stroke: rgba(0, 0, 0, 0.12);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
+.easel-selection rect:first-child {
+  fill: none;
+  stroke: var(--select);
+  stroke-width: 1.5;
+  stroke-dasharray: 5 4;
+  pointer-events: none;
+}
+
+.easel-handle {
+  fill: #fff;
+  stroke: var(--select);
+  stroke-width: 1.5;
+  cursor: nwse-resize;
+}
+
+.easel-marquee {
+  fill: rgba(10, 132, 255, 0.08);
+  stroke: var(--select);
+  stroke-width: 1;
+  pointer-events: none;
+}
+
+/* Typing into a text: over it, at its size. */
+.easel-text-editor {
+  position: absolute;
+  margin: 0;
+  padding: 2px 0;
+  border: 0;
+  outline: 1.5px solid var(--select);
+  outline-offset: 4px;
+  border-radius: 2px;
+  background: transparent;
+  font-family: var(--font);
+  line-height: 1.3;
+  resize: none;
+  overflow: hidden;
+  user-select: text;
+  cursor: text;
+}
+
+/* The easel's name, top left; edit it in place. */
+.easel-name {
+  position: absolute;
+  top: 14px;
+  left: 16px;
+  width: min(360px, calc(100% - 32px));
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  font: 600 16px var(--font);
+  outline: none;
+}
+
+.easel-name:hover,
+.easel-name:focus {
+  background: var(--bar);
+  box-shadow: 0 0 0 1px var(--bar-border);
+}
+
+.easel-empty {
+  position: absolute;
+  top: 42%;
+  left: 50%;
+  translate: -50% -50%;
+  text-align: center;
+  color: var(--ink-2);
+  font-size: 14px;
+  pointer-events: none;
+}
+
+.easel-empty p {
+  margin: 4px 0;
+}
+
+.easel-missing {
+  display: grid;
+  place-content: center;
+  height: 100%;
+  text-align: center;
+  color: var(--ink-2);
+}
+
+.easel-missing h1 {
+  margin: 0 0 6px;
+  font-size: 20px;
+  color: var(--ink);
+}
+
+/* The tools, along the bottom. */
+.easel-toolbar,
+.easel-zoom,
+.easel-capture-bar {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--bar);
+  box-shadow:
+    0 6px 24px rgba(0, 0, 0, 0.12),
+    0 0 0 1px var(--bar-border);
+  backdrop-filter: blur(12px);
+}
+
+.easel-toolbar {
+  bottom: 18px;
+  left: 50%;
+  translate: -50% 0;
+}
+
+.easel-toolbar button,
+.easel-zoom button,
+.easel-capture-bar button {
+  height: 32px;
+  min-width: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border-radius: 8px;
+  color: var(--ink);
+}
+
+.easel-toolbar button:hover,
+.easel-zoom button:hover,
+.easel-capture-bar button:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.easel-toolbar button.active {
+  background: var(--selected);
+  color: var(--select);
+}
+
+.easel-divider {
+  width: 1px;
+  height: 20px;
+  margin: 0 4px;
+  background: var(--bar-border);
+}
+
+.easel-toolbar .easel-swatch {
+  min-width: 26px;
+}
+
+.easel-swatch span {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.15);
+}
+
+.easel-toolbar .easel-swatch.active {
+  background: var(--selected);
+  color: inherit;
+}
+
+.easel-toolbar .easel-size {
+  min-width: 26px;
+}
+
+.easel-size span {
+  border-radius: 50%;
+  background: var(--ink);
+}
+
+.easel-toolbar .easel-size.active {
+  color: inherit;
+}
+
+.easel-zoom {
+  right: 18px;
+  bottom: 18px;
+}
+
+.easel-zoom .easel-zoom-level {
+  min-width: 52px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Over a selected capture: where it's from, Refresh, Open Page. */
+.easel-capture-bar {
+  padding: 3px 4px 3px 10px;
+  font-size: 12px;
+}
+
+.easel-capture-bar button {
+  height: 28px;
+  padding: 0 8px;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.easel-capture-bar button:disabled {
+  color: var(--ink-2);
+}
+
+.easel-capture-from {
+  margin-right: 6px;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.spinning {
+  animation: easel-spin 0.9s linear infinite;
+}
+
+@keyframes easel-spin {
+  to {
+    rotate: 360deg;
+  }
+}
+
+.easel-notice {
+  position: absolute;
+  top: 60px;
+  left: 50%;
+  translate: -50% 0;
+  max-width: 420px;
+  padding: 8px 14px;
+  border-radius: 10px;
+  background: #1d1d1f;
+  color: #fff;
+  font-size: 12.5px;
+}

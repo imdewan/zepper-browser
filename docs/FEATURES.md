@@ -17,6 +17,7 @@ What Zepper does today, by area. See [ARCHITECTURE.md](ARCHITECTURE.md) for how 
 - Bottom bar: settings, space switcher (with a "+" for new spaces), downloads with a progress ring
 - **Little Window** (⌥⌘N): one page in a small window, with "Open in" your space to move it, still running, into your main window
 - **Air Traffic Control** (Settings › Links): links from other apps go to a space or a Little Window by route (contains, starts with, is, site, pattern), everything else where you choose; Arc's routes come along when you import from Arc
+- **Easels** (File › New Easel): a canvas in a pinned tab to draw, type, add shapes and images, and keep captures of pages that Refresh takes again as the page is now
 - The loading bar above the page fills as the page loads
 - **Search in Settings:** the field at the top of Settings' sidebar finds settings in every section by name, description or choice ("dark", "netflix", "french"), and shortcuts by their keys ("⌘T"); what it finds works right there, with the words marked
 - Compact mode (⌘S): the sidebar hides and floats back in when you reach the window edge

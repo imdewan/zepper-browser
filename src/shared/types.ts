@@ -611,6 +611,12 @@ export type Command =
   | { type: 'capture.retake' }
   | { type: 'capture.drag' }
   | { type: 'capture.dismiss' }
+  /** Add to Easel: a menu of your easels (and a new one) under the button. */
+  | { type: 'capture.toEasel'; anchor: Rect }
+  /** File › New Easel. */
+  | { type: 'easel.new' }
+  /** Deletes the easel a tab shows, after asking. */
+  | { type: 'easel.delete'; tabId: string }
   | { type: 'autofill.choose'; index: number }
   | { type: 'autofill.save'; choice: 'save' | 'later' | 'never' }
   | { type: 'autofill.dismiss' }
@@ -800,6 +806,8 @@ export type UiEvent =
   | { type: 'capture.start'; page: Rect; targets: Rect[]; scrolls: boolean }
   /** A capture is done: a thumbnail, its size, and where it was saved (if it was). */
   | { type: 'capture.result'; thumbnail: string; width: number; height: number; saved: string | null }
+  /** The capture went onto an easel: its card goes. */
+  | { type: 'capture.dismissed' }
   | { type: 'autofill.show'; state: AutofillState; dark: boolean }
   /** Arrow keys and Return pressed in the page's sign-in field while the dropdown is open. */
   | { type: 'autofill.key'; key: 'ArrowDown' | 'ArrowUp' | 'Enter' }
@@ -999,6 +1007,75 @@ export interface ArchivedTab {
   archivedAt: number
 }
 
+// ---- Easels ------------------------------------------------------------------------------
+
+/**
+ * Easels, as in Arc: a canvas of your own, in a tab, to draw on and put text, shapes, images and
+ * captures of pages on. A capture remembers where it came from, so it can be taken again (Refresh).
+ */
+export interface EaselRect {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/** Where a capture came from: the page, the part of it (CSS pixels, from the page's top), the window's width then, and its sign-ins. */
+export interface CaptureSource {
+  url: string
+  title: string
+  profile: string
+  clip: EaselRect
+  viewport: { width: number; height: number }
+}
+
+export type EaselItem =
+  | { id: string; kind: 'stroke'; points: number[]; color: string; size: number; highlighter?: boolean }
+  | ({ id: string; kind: 'text'; text: string; color: string; size: number } & EaselRect)
+  | ({ id: string; kind: 'shape'; shape: 'rect' | 'ellipse' | 'arrow'; color: string; size: number } & EaselRect)
+  | ({ id: string; kind: 'image'; asset: string } & EaselRect)
+  | ({ id: string; kind: 'capture'; asset: string; source: CaptureSource | null; capturedAt: number } & EaselRect)
+
+export interface Easel {
+  id: string
+  name: string
+  items: EaselItem[]
+  createdAt: number
+  updatedAt: number
+}
+
+/** An Easel's address in its tab (its page is Zepper's own, not a website). */
+export const EASEL_URL = 'zepper://easel/'
+
+export function easelIdOf(url: string | null | undefined): string | null {
+  return url?.startsWith(EASEL_URL) ? url.slice(EASEL_URL.length).split(/[/?#]/)[0] || null : null
+}
+
+/** Where an Easel's images and captures are (the zepper-easel scheme, served to Zepper's own pages only). */
+export const EASEL_ASSET_SCHEME = 'zepper-easel'
+
+/** The easel changed elsewhere (a capture added, another tab's edits): its items, to an Easel's page. */
+export const EASEL_UPDATE_CHANNEL = 'zepper:easel-update'
+
+/** What an Easel's page asks of Zepper (window.easel.request). */
+export type EaselRequest =
+  | { type: 'load'; id: string }
+  | { type: 'save'; id: string; items: EaselItem[] }
+  | { type: 'rename'; id: string; name: string }
+  | { type: 'addImage'; id: string; bytes: Uint8Array; mime: string }
+  | { type: 'refresh'; id: string; itemId: string }
+  | { type: 'openUrl'; url: string }
+
+export interface EaselReplies {
+  load: Easel | null
+  save: null
+  rename: null
+  addImage: { asset: string; width: number; height: number } | null
+  /** The capture taken again, or why it couldn't be. */
+  refresh: EaselItem | { error: string } | null
+  openUrl: null
+}
+
 /** A Little Window's bar over its page, in pixels (the page starts under it). */
 export const LITTLE_BAR = 44
 
@@ -1015,6 +1092,7 @@ export const IPC = {
   history: 'zepper:history',
   historyMeaning: 'zepper:history-meaning',
   archive: 'zepper:archive',
+  easel: 'zepper:easel',
   vault: 'zepper:vault',
   downloadIcon: 'zepper:download-icon'
 } as const

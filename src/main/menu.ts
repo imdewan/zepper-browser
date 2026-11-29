@@ -99,6 +99,7 @@ export function buildMenu(hub: Hub): Menu {
         { label: 'New Tab', accelerator: sc('newTab'), click: run((browser) => browser.handle({ type: 'ui.openPalette', mode: 'new' })) },
         { label: 'New Window', accelerator: sc('newWindow'), click: () => void hub.openWindow('blank') },
         { label: 'New Private Window', accelerator: sc('newPrivateWindow'), click: () => void hub.openWindow('private') },
+        { label: 'New Easel', click: run((browser) => browser.handle({ type: 'easel.new' })) },
         {
           label: 'New Little Window',
           accelerator: sc('newLittleWindow'),

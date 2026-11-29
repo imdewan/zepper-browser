@@ -16,8 +16,14 @@ import {
 import { execFile } from 'node:child_process'
 import { readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import {
+  EASEL_ASSET_SCHEME,
+  EASEL_UPDATE_CHANNEL,
   type DropTarget,
+  type EaselItem,
+  type EaselReplies,
+  type EaselRequest,
   IPC,
   type AccessState,
   type Command,
@@ -38,6 +44,8 @@ import { intelligence } from './ai'
 import { ZoomLevels } from './zoom'
 import { attachLoadProgress } from './load-progress'
 import { Archive } from './archive'
+import { Easels } from './easels'
+import { captureArea } from './capture'
 import { SECURE_DNS_SERVERS, routeLink, spaceOfTarget } from '@shared/settings'
 import type { SettingsStore } from './settings-store'
 import { CertificateStore } from './site'
@@ -107,6 +115,8 @@ export class Hub {
   systemAccess: SystemAccess = { camera: 'ask', microphone: 'ask', screen: 'ask', location: 'ask' }
   /** Tabs auto archive closed, shared by every window but private ones. */
   readonly archive = new Archive()
+  /** Easels, shared by every window but private ones. */
+  readonly easels = new Easels()
   /** Every download, shared by all windows. */
   readonly downloads = new Downloads(() => {
     for (const browser of this.browsers) browser.refresh()
@@ -161,6 +171,24 @@ export class Hub {
     ipcMain.handle(IPC.archive, (event, query: string) => {
       const browser = this.uiOwner(event.sender)
       return !browser || browser.kind === 'private' ? [] : this.archive.list(String(query ?? ''))
+    })
+    // An Easel's page (and only Zepper's own easel.html, showing that easel, in its tab).
+    ipcMain.handle(IPC.easel, (event, request: EaselRequest) => {
+      const browser = this.owner(event.sender)
+      const easelId = browser?.easelOf(event.sender)
+      const frame = event.senderFrame
+      if (!browser || !easelId || !frame || frame.parent || !this.isEaselPage(frame.url) || !request || typeof request !== 'object')
+        return null
+      if ('id' in request && request.id !== easelId) return null
+      return this.answerEasel(browser, event.sender, easelId, request)
+    })
+    // Easels' images and captures, for Zepper's own pages only (websites' sessions don't have the scheme).
+    session.fromPartition('zepper-ui').protocol.handle(EASEL_ASSET_SCHEME, (request) => {
+      const url = new URL(request.url)
+      const found = this.easels.readAsset(url.hostname, decodeURIComponent(url.pathname.slice(1)))
+      return found
+        ? new Response(new Uint8Array(found.bytes), { headers: { 'content-type': found.type } })
+        : new Response(null, { status: 404 })
     })
     ipcMain.handle(IPC.historyMeaning, async (event, query: string) => {
       const browser = this.uiOwner(event.sender)
@@ -462,6 +490,7 @@ export class Hub {
     for (const data of this.services.profiles.open()) data.flush()
     this.downloads.flush()
     this.archive.flush()
+    this.easels.flush()
     this.services.settings.flush()
   }
 
@@ -551,6 +580,90 @@ export class Hub {
     const spaceId = spaceOfTarget(to)
     if (spaceId && this.main?.hasSpace(spaceId)) return this.main.openFromOutside(url, spaceId)
     this.focusedNormal().openFromOutside(url)
+  }
+
+  /** Zepper's own Easel page (from its build, or its development server). */
+  private isEaselPage(url: string): boolean {
+    const { rendererUrl, rendererDir } = this.services
+    const page = rendererUrl ? `${rendererUrl}/easel.html` : pathToFileURL(join(rendererDir, 'easel.html')).href
+    return url === page || url.startsWith(`${page}?`)
+  }
+
+  private async answerEasel(
+    browser: Browser,
+    sender: Electron.WebContents,
+    easelId: string,
+    request: EaselRequest
+  ): Promise<EaselReplies[EaselRequest['type']]> {
+    switch (request.type) {
+      case 'load':
+        return this.easels.get(easelId)
+      case 'save':
+        if (!Array.isArray(request.items)) return null
+        this.easels.save(easelId, request.items)
+        this.easelChanged(easelId, sender)
+        return null
+      case 'rename':
+        this.easels.rename(easelId, String(request.name ?? ''))
+        for (const other of this.browsers) other.renameEaselTabs(easelId, this.easels.nameOf(easelId) ?? 'Easel')
+        return null
+      case 'addImage':
+        if (!(request.bytes instanceof Uint8Array) || request.bytes.length > 50_000_000) return null
+        return this.easels.addAsset(easelId, Buffer.from(request.bytes), String(request.mime))
+      case 'refresh':
+        return this.refreshCapture(easelId, String(request.itemId))
+      case 'openUrl':
+        if (/^https?:/.test(String(request.url))) browser.openTab(String(request.url))
+        return null
+      default:
+        return null
+    }
+  }
+
+  /** An easel changed: its pages elsewhere (another tab, another window) show it as it is now. */
+  easelChanged(easelId: string, except?: Electron.WebContents): void {
+    const items = this.easels.get(easelId)?.items
+    if (!items) return
+    for (const browser of this.browsers)
+      for (const wc of browser.easelPages(easelId)) if (wc !== except) wc.send(EASEL_UPDATE_CHANNEL, items)
+  }
+
+  /** Deletes an easel, and closes its tabs everywhere. */
+  deleteEasel(easelId: string): void {
+    for (const browser of this.browsers) browser.closeEaselTabs(easelId)
+    this.easels.remove(easelId)
+  }
+
+  /**
+   * A capture on an easel taken again, as its page is now: the page loads out of sight (with the sign-ins
+   * it was captured with, at the width it was), and the same part of it is captured.
+   */
+  private async refreshCapture(easelId: string, itemId: string): Promise<EaselItem | { error: string } | null> {
+    const item = this.easels.get(easelId)?.items.find((i) => i.id === itemId)
+    if (!item || item.kind !== 'capture' || !item.source) return null
+    const { url, clip, viewport, profile } = item.source
+    if (!/^https?:/.test(url)) return null
+    const page = new BrowserWindow({
+      show: false,
+      width: Math.max(320, Math.round(viewport.width)),
+      height: Math.max(240, Math.round(viewport.height)),
+      webPreferences: { session: this.profileSession(profile), sandbox: true, contextIsolation: true, backgroundThrottling: false }
+    })
+    page.webContents.setAudioMuted(true)
+    page.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    try {
+      await Promise.race([page.loadURL(url), new Promise((_, reject) => setTimeout(() => reject(new Error('timed out')), 30_000))])
+      // Late content (charts, feeds) a moment to arrive.
+      await new Promise((resolve) => setTimeout(resolve, 2000))
+      const png = await captureArea(page.webContents, clip)
+      const added = this.easels.addAsset(easelId, png, 'image/png')
+      if (!added) return { error: 'Couldn’t keep the new capture.' }
+      return { ...item, asset: added.asset, capturedAt: Date.now() }
+    } catch {
+      return { error: `Couldn’t load ${new URL(url).hostname} to capture it again.` }
+    } finally {
+      if (!page.isDestroyed()) page.destroy()
+    }
   }
 
   /** The window Zepper keeps: the main one, or another of yours (not private, not a Little Window), or the main one again. */

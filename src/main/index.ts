@@ -3,6 +3,7 @@ import { statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { AdBlock, RESOURCE_SCHEME } from './adblock'
+import { EASEL_ASSET_SCHEME } from '@shared/types'
 import { bangs } from './bangs'
 import { Hub } from './hub'
 import { buildMenu } from './menu'
@@ -32,7 +33,9 @@ protocol.registerSchemesAsPrivileged([
     privileges: { standard: true, secure: true, allowServiceWorkers: true, supportFetchAPI: true, corsEnabled: true, stream: true }
   },
   // The ad blocker's stand-ins for what it blocks: fetchable by pages, whatever their CSP says.
-  { scheme: RESOURCE_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, bypassCSP: true } }
+  { scheme: RESOURCE_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, bypassCSP: true } },
+  // Easels' images and captures, for Zepper's own Easel pages (served in its UI's session only).
+  { scheme: EASEL_ASSET_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } }
 ])
 
 // A second, isolated instance with its own profile (for automated checks, and trying an update).

@@ -54,8 +54,12 @@ import {
 import { acceleratorFor, acceleratorLabel, linuxAccelerator } from '@shared/shortcuts'
 import { DEFAULT_THEME, themeAccent } from '@shared/theme'
 import {
+  EASEL_URL,
   IPC,
   LITTLE_BAR,
+  easelIdOf,
+  type CaptureSource,
+  type EaselItem,
   type Command,
   type OverlayMode,
   type PermissionPrompt,
@@ -126,6 +130,11 @@ import { CAPTURE_TARGETS_SCRIPT, captureArea, captureFullPage, pngWithDensity, t
 const DEV_BAR_HEIGHT = 40
 /** Where the traffic lights sit in the sidebar's top row. */
 const TRAFFIC_LIGHTS = { x: 17, y: 17 }
+/** An Easel's tab icon: an easel, in Zepper blue. */
+const EASEL_ICON = `data:image/svg+xml,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#5f86f5"/><path d="M9 8h14v10H9z" fill="#fff"/><path d="M16 18v6M12 25l2-7M20 25l-2-7" stroke="#fff" stroke-width="2" stroke-linecap="round"/><path d="M12 14l3-3 2 2 3-3" stroke="#5f86f5" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+)}`
+
 /** A Little Window's traffic lights, in its bar (LITTLE_BAR). */
 const LITTLE_LIGHTS = { x: 16, y: 16 }
 /** The compact-mode peek card's inset from the window edge (overlay.css .peek-card). */
@@ -737,6 +746,10 @@ export class Browser {
   /** The last capture, for Save, Show in Finder and dragging out. */
   private lastCapture: {
     png: Buffer
+    /** Its pixels per CSS pixel (2 on Retina). */
+    scale: number
+    /** Where it's from, so an easel can take it again (not for a whole page, or Portrait Mode). */
+    source: CaptureSource | null
     temp: string
     saved: string | null
     name: string
@@ -2106,6 +2119,10 @@ export class Browser {
         return this.emit({ type: 'history.open' }, 'overlay')
       case 'links.importArc':
         return this.importArcRoutesNow()
+      case 'easel.new':
+        return void this.newEasel()
+      case 'easel.delete':
+        return void this.deleteEasel(command.tabId)
       case 'little.open':
         return void this.hub.openLittleWindow(undefined, this.originalSpaceId(this.activeSpaceId))
       case 'little.openInWindow':
@@ -2278,8 +2295,10 @@ export class Browser {
       else this.activateTab(tab.id)
       return
     }
-    // Navigating a pinned tab or Essential away from its site opens a new tab instead.
-    const leavesPin = where === 'current' && !!current?.pinned && safeHost(url) !== safeHost(current.pinned.url)
+    // Navigating a pinned tab or Essential away from its site opens a new tab instead; so does going
+    // somewhere from an Easel (its page is Zepper's own).
+    const leavesPin =
+      where === 'current' && !!current && ((!!current.pinned && safeHost(url) !== safeHost(current.pinned.url)) || !!easelIdOf(current.url))
     if (where === 'new' || !current || leavesPin) {
       this.openTab(url)
       return
@@ -2698,7 +2717,8 @@ export class Browser {
   private openDropped(urls: string[], target: DropTarget | null, ontoTabId?: string): void {
     const usable = urls.filter((url) => /^(https?|file):/i.test(url)).slice(0, 20)
     if (usable.length === 0) return
-    const onto = this.tab(ontoTabId)
+    // Not into an Easel (its page is Zepper's own): beside it, as new tabs.
+    const onto = easelIdOf(this.tab(ontoTabId)?.url) ? undefined : this.tab(ontoTabId)
     let rest = usable
     if (onto) {
       void this.ensureView(onto)
@@ -3840,6 +3860,19 @@ export class Browser {
     const wc = frame && this.views.get(frame.tabId)?.webContents
     if (!frame || !wc || wc.isDestroyed()) return
     const scale = frame.image.getSize().width / Math.max(1, frame.page.width)
+    const tab = this.tab(frame.tabId)
+    // Where it's from, so an easel can take it again: the part of the page (CSS pixels, from its top) at this width.
+    const source = (clip: { x: number; y: number; width: number; height: number }): CaptureSource | null =>
+      /^https?:/.test(wc.getURL())
+        ? {
+            url: wc.getURL(),
+            title: tab?.title ?? wc.getTitle(),
+            profile: this.hub.profileOf(wc.session),
+            clip,
+            viewport: { width: Math.round(frame.page.width / frame.zoom), height: Math.round(frame.page.height / frame.zoom) }
+          }
+        : null
+    let from: CaptureSource | null = null
     let png: Buffer
     try {
       if (mode === 'full') {
@@ -3847,6 +3880,12 @@ export class Browser {
       } else if (mode === 'area' && rect) {
         const x = rect.x - frame.page.x
         const y = rect.y - frame.page.y
+        from = source({
+          x: frame.scroll[0] + x / frame.zoom,
+          y: frame.scroll[1] + y / frame.zoom,
+          width: rect.width / frame.zoom,
+          height: rect.height / frame.zoom
+        })
         const inside = x >= 0 && y >= 0 && x + rect.width <= frame.page.width + 1 && y + rect.height <= frame.page.height + 1
         png = inside
           ? frame.image
@@ -3865,20 +3904,26 @@ export class Browser {
             })
       } else {
         png = frame.image.toPNG()
+        from = source({
+          x: frame.scroll[0],
+          y: frame.scroll[1],
+          width: frame.page.width / frame.zoom,
+          height: frame.page.height / frame.zoom
+        })
       }
     } catch (error) {
       console.warn('[capture] failed', error)
       this.toast({ id: 'capture', message: 'Couldn’t capture this page', timeout: 3000 })
       return
     }
-    await this.keepCapture(png, scale, 'Zepper Capture', mode === 'full')
+    await this.keepCapture(png, scale, 'Zepper Capture', mode === 'full', from)
   }
 
   /**
    * A capture taken: on the clipboard, kept for Save, Show in Finder and dragging out, and shown.
    * `save`: straight to Downloads too (full pages, usually long).
    */
-  private async keepCapture(source: Buffer, scale: number, label: string, save = false): Promise<void> {
+  private async keepCapture(source: Buffer, scale: number, label: string, save = false, from: CaptureSource | null = null): Promise<void> {
     const png = pngWithDensity(source, scale)
     const image = nativeImage.createFromBuffer(png, { scaleFactor: scale })
     const stamp = new Date().toISOString().replace(/[:T]/g, '-').slice(0, 19)
@@ -3888,6 +3933,8 @@ export class Browser {
     const { width, height } = image.getSize()
     this.lastCapture = {
       png,
+      scale,
+      source: from,
       temp,
       saved: null,
       name: `${label} ${stamp}.png`,
@@ -3932,6 +3979,8 @@ export class Browser {
       case 'capture.dismiss':
         this.lastCapture = null
         return
+      case 'capture.toEasel':
+        return this.captureToEaselMenu(command.anchor)
       case 'capture.save':
         return void this.saveCapture().then(() => this.showCaptureResult())
       case 'capture.reveal':
@@ -4701,6 +4750,8 @@ export class Browser {
     const existing = this.views.get(tab.id)
     if (existing && !this.forgetDeadView(tab.id)) return existing
     tab.discarded = false
+    const easelId = easelIdOf(tab.url)
+    if (easelId) return this.easelView(tab, easelId)
     const view = this.pageView(this.sessionFor(tab), adopt)
     view.setBorderRadius(this.settings.cornerRadius)
     this.views.set(tab.id, view)
@@ -4716,6 +4767,154 @@ export class Browser {
       else void view.webContents.loadURL(tab.url).catch(() => {})
     }
     return view
+  }
+
+  /**
+   * An Easel's view: Zepper's own page (easel.html), not a website, with only the Easel's own preload,
+   * in Zepper's UI session; it can't go anywhere else.
+   */
+  private easelView(tab: Tab, easelId: string): WebContentsView {
+    const view = new WebContentsView({
+      webPreferences: { preload: join(__dirname, '../preload/easel.js'), contextIsolation: true, sandbox: true, partition: 'zepper-ui' }
+    })
+    view.setBackgroundColor('#ffffff')
+    view.setBorderRadius(this.settings.cornerRadius)
+    const wc = view.webContents
+    wc.on('will-navigate', (event) => event.preventDefault())
+    wc.setWindowOpenHandler(({ url }) => {
+      if (/^https?:/.test(url)) this.openTab(url)
+      return { action: 'deny' }
+    })
+    this.watchControlKey(wc)
+    this.views.set(tab.id, view)
+    this.tabByWebContents.set(wc.id, tab.id)
+    tab.loaded = true
+    tab.title = this.hub.easels.nameOf(easelId) ?? 'Easel'
+    tab.favicon = EASEL_ICON
+    this.callHost.load(wc, `easel.html?id=${encodeURIComponent(easelId)}`)
+    return view
+  }
+
+  /** The easel a view shows, if it's an Easel's (for answering its page). */
+  easelOf(wc: WebContents): string | null {
+    const tab = this.tab(this.tabByWebContents.get(wc.id))
+    return tab ? easelIdOf(tab.url) : null
+  }
+
+  /** Every Easel page here showing an easel (to tell them it changed). */
+  easelPages(easelId: string): WebContents[] {
+    return this.tabs.flatMap((tab) => {
+      const wc = easelIdOf(tab.url) === easelId ? this.views.get(tab.id)?.webContents : undefined
+      return wc && !wc.isDestroyed() ? [wc] : []
+    })
+  }
+
+  /** An easel renamed: its tabs here take its name. */
+  renameEaselTabs(easelId: string, name: string): void {
+    for (const tab of this.tabs) {
+      if (easelIdOf(tab.url) !== easelId) continue
+      tab.title = name
+      if (tab.pinned) tab.pinned.title = name
+    }
+    this.broadcast()
+  }
+
+  /** An easel deleted: its tabs here go. */
+  closeEaselTabs(easelId: string): void {
+    for (const tab of this.tabs.filter((t) => easelIdOf(t.url) === easelId)) this.removeTab(tab)
+  }
+
+  /** File › New Easel: a new easel, pinned in the space you're in, open. */
+  private newEasel(): Tab | null {
+    if (this.kind === 'private') {
+      this.toast({ id: 'easel', message: 'Easels aren’t kept in private windows', timeout: 3000 })
+      return null
+    }
+    const easel = this.hub.easels.create()
+    return this.openEasel(easel.id, easel.name)
+  }
+
+  /** An easel's tab here (or a new one, pinned in the space you're in), shown. */
+  private openEasel(easelId: string, name: string): Tab {
+    const existing = this.tabs.find((tab) => easelIdOf(tab.url) === easelId)
+    if (existing) {
+      this.activateTab(existing.id)
+      return existing
+    }
+    const tab = makeTab({ kind: 'normal', url: `${EASEL_URL}${easelId}`, title: name, favicon: EASEL_ICON, spaceId: this.activeSpaceId })
+    this.insertNormalTab(tab)
+    this.pin(tab.id)
+    this.activateTab(tab.id)
+    return tab
+  }
+
+  /** Deletes an easel, after asking: it can't come back. */
+  private async deleteEasel(tabId: string): Promise<void> {
+    const easelId = easelIdOf(this.tab(tabId)?.url)
+    if (!easelId) return
+    const name = this.hub.easels.nameOf(easelId) ?? 'this Easel'
+    const { response } = await dialog.showMessageBox(this.win, {
+      type: 'warning',
+      message: `Delete “${name}”?`,
+      detail: 'Everything on it, its images and captures too, is deleted. This can’t be undone.',
+      buttons: ['Delete', 'Cancel'],
+      defaultId: 1,
+      cancelId: 1
+    })
+    if (response === 0) this.hub.deleteEasel(easelId)
+  }
+
+  /** Add to Easel, from a capture: a menu of your easels (and a new one). */
+  private captureToEaselMenu(anchor: Rect): void {
+    if (!this.lastCapture) return
+    if (this.kind === 'private') {
+      this.toast({ id: 'easel', message: 'Easels aren’t kept in private windows', timeout: 3000 })
+      return
+    }
+    const easels = this.hub.easels.list().slice(0, 12)
+    this.popup(
+      [
+        { label: 'New Easel', click: () => this.captureToEasel(null) },
+        ...(easels.length ? [{ type: 'separator' as const }] : []),
+        ...easels.map((easel) => ({ label: easel.name, click: () => this.captureToEasel(easel.id) }))
+      ],
+      anchor
+    )
+  }
+
+  /** The last capture onto an easel, beside what's there, and the easel shown. */
+  private captureToEasel(easelId: string | null): void {
+    const capture = this.lastCapture
+    if (!capture) return
+    const easel = easelId ? this.hub.easels.get(easelId) : this.hub.easels.create()
+    if (!easel) return
+    const added = this.hub.easels.addAsset(easel.id, capture.png, 'image/png', capture.scale)
+    if (!added) return
+    // To the right of what's on it, along its top.
+    let right = -Infinity
+    let top = Infinity
+    for (const item of easel.items) {
+      const xs = item.kind === 'stroke' ? item.points.filter((_, i) => i % 2 === 0) : [item.x, item.x + item.width]
+      const ys = item.kind === 'stroke' ? item.points.filter((_, i) => i % 2 === 1) : [item.y, item.y + item.height]
+      right = Math.max(right, ...xs)
+      top = Math.min(top, ...ys)
+    }
+    const item: EaselItem = {
+      id: randomUUID(),
+      kind: 'capture',
+      asset: added.asset,
+      source: capture.source,
+      capturedAt: Date.now(),
+      x: Number.isFinite(right) ? right + 48 : 0,
+      y: Number.isFinite(top) ? top : 0,
+      width: added.width,
+      height: added.height
+    }
+    this.hub.easels.save(easel.id, [...easel.items, item])
+    this.hub.easelChanged(easel.id)
+    this.lastCapture = null
+    this.emit({ type: 'capture.dismissed' }, 'overlay')
+    this.openEasel(easel.id, easel.name)
   }
 
   /** A view for a web page, new or for a page that already exists (`adopt`), in a session. */
@@ -4798,7 +4997,8 @@ export class Browser {
    */
   private rehome(tab: Tab): void {
     const view = this.views.get(tab.id)
-    if (!view || view.webContents.session === this.sessionFor(tab)) return
+    // An Easel's page is Zepper's own: it has no sign-ins to change.
+    if (!view || view.webContents.session === this.sessionFor(tab) || easelIdOf(tab.url)) return
     const visible = this.attached.has(tab.id)
     this.destroyView(tab)
     if (visible) {
@@ -6769,6 +6969,7 @@ export class Browser {
       items.push({ label: tab.muted ? 'Unmute Tab' : 'Mute Tab', click: () => this.toggleMute(id) })
     }
     if (tab.loaded) items.push({ label: 'Unload Tab', click: () => this.unload(id) })
+    if (easelIdOf(tab.url)) items.push({ label: 'Delete Easel…', click: () => void this.deleteEasel(id) })
     if (tab.kind !== 'essential') {
       items.push({ label: 'Close Tab', click: () => (tab.kind === 'normal' ? this.closeTab(id) : this.removeTab(tab)) })
     }

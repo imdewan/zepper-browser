@@ -18,6 +18,7 @@ export default defineConfig({
         input: {
           index: resolve(__dirname, 'src/preload/index.ts'),
           page: resolve(__dirname, 'src/preload/page.ts'),
+          easel: resolve(__dirname, 'src/preload/easel.ts'),
           'service-worker': resolve(__dirname, 'src/preload/service-worker.ts')
         }
       }
@@ -33,7 +34,8 @@ export default defineConfig({
           overlay: resolve(__dirname, 'src/renderer/overlay.html'),
           autofill: resolve(__dirname, 'src/renderer/autofill.html'),
           pip: resolve(__dirname, 'src/renderer/pip.html'),
-          swipe: resolve(__dirname, 'src/renderer/swipe.html')
+          swipe: resolve(__dirname, 'src/renderer/swipe.html'),
+          easel: resolve(__dirname, 'src/renderer/easel.html')
         }
       }
     }
