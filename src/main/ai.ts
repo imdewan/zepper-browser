@@ -1,8 +1,9 @@
 import { app } from 'electron'
 import { spawn, type ChildProcess } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
+import { JsonFile } from './persist'
 
 /**
  * Zepper's on-device intelligence: a small Swift helper (native/zepper-ai, built by
@@ -31,7 +32,8 @@ export class AiError extends Error {
   }
 }
 
-const IDLE_MS = 3 * 60_000
+/** The helper exits this long after its last request, giving back its memory. */
+const IDLE_MS = 30_000
 // Elsewhere there's nothing to explain: Apple Intelligence is macOS's, and its settings aren't shown.
 const UNAVAILABLE: AiStatus = {
   ai: false,
@@ -55,18 +57,54 @@ class Intelligence {
   private readonly pending = new Map<number, Pending>()
   private idleTimer: NodeJS.Timeout | null = null
   private statusCheck: Promise<AiStatus> | null = null
+  /** What the last check found, kept between launches (see status). Made when first used: by then the profile's folder is set. */
+  private statusFileOnce: JsonFile<{ key: string; status: AiStatus }> | null = null
+  private get statusFile(): JsonFile<{ key: string; status: AiStatus }> {
+    return (this.statusFileOnce ??= new JsonFile('ai-status.json'))
+  }
 
   private get helperPath(): string {
     return app.isPackaged ? join(process.resourcesPath, 'bin', 'zepper-ai') : join(app.getAppPath(), 'build', 'bin', 'zepper-ai')
   }
 
-  /** What's available on this Mac (checked once). */
+  /**
+   * What's available on this Mac. Once everything is, that's kept until Zepper or macOS changes, so
+   * launching doesn't start the helper just to ask; while something isn't (Apple Intelligence off, or
+   * its model still downloading), it's asked again each launch, when first needed.
+   */
   status(): Promise<AiStatus> {
-    this.statusCheck ??=
-      HELPER_RUNS && existsSync(this.helperPath)
-        ? this.request<AiStatus>('check', {}, undefined, 15_000).catch(() => UNAVAILABLE)
-        : Promise.resolve(UNAVAILABLE)
+    if (this.statusCheck) return this.statusCheck
+    if (!HELPER_RUNS || !existsSync(this.helperPath)) return (this.statusCheck = Promise.resolve(UNAVAILABLE))
+    const key = this.statusKey()
+    const saved = this.statusFile.read()
+    if (saved?.key === key && saved.status.ai && saved.status.translation && saved.status.embeddings) {
+      return (this.statusCheck = Promise.resolve(saved.status))
+    }
+    this.statusCheck = this.request<AiStatus>('check', {}, undefined, 15_000)
+      .then((status) => {
+        this.statusFile.schedule({ key, status })
+        return status
+      })
+      .catch(() => UNAVAILABLE)
     return this.statusCheck
+  }
+
+  /** Whether the status is known without asking the helper (from last time, or already asked). */
+  knowsStatus(): boolean {
+    if (this.statusCheck || !HELPER_RUNS || !existsSync(this.helperPath)) return true
+    const saved = this.statusFile.read()
+    return saved?.key === this.statusKey() && saved.status.ai && saved.status.translation && saved.status.embeddings
+  }
+
+  /** What the status depends on: this Zepper, its helper, and this macOS. */
+  private statusKey(): string {
+    let built = 0
+    try {
+      built = statSync(this.helperPath).mtimeMs
+    } catch {
+      // Checked by the caller.
+    }
+    return `${app.getVersion()}|${built}|${process.getSystemVersion()}`
   }
 
   /** Runs an operation; streaming ones call `onPartial` with the text so far. */

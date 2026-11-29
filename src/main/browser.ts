@@ -31,6 +31,7 @@ import {
   type MenuItemConstructorOptions,
   type Rectangle,
   type WebContents,
+  type WebPreferences,
   type WindowOpenHandlerResponse
 } from 'electron'
 import { execFile } from 'node:child_process'
@@ -343,6 +344,8 @@ const FLICK_SPEED = 24
 const SWIPE_ARROW_SIZE = 112
 /** How long the arrow takes to finish (navigating, or sliding away) before its view is hidden. */
 const SWIPE_ARROW_EXIT_MS = 280
+/** The hints view (swipe arrow, link address) is let go once unused this long; it comes back when needed. */
+const HINTS_RELEASE_MS = 2 * 60_000
 /** The link address bubble sits this far in from the page's bottom corner… */
 const LINK_STATUS_INSET = 6
 /** …in a view with this much room around it for its shadow. */
@@ -714,7 +717,14 @@ export class Browser {
    * Zepper's own small view above the page: the back/forward arrow at its edge while you swipe, or the
    * address of the link you're pointing at in its bottom corner. One view (and renderer) for both.
    */
+  /** The small view over the page for the swipe arrow and a link's address: made when first needed (see hintsView). */
   private pageHints: WebContentsView | null = null
+  /** Lets the hints view go once it's been unused a while. */
+  private hintsRelease: NodeJS.Timeout | null = null
+  /** The swipe arrow's last state, for a hints view that's still loading. */
+  private lastSwipe: [string, 'back' | 'forward', number, 'move' | 'commit' | 'cancel'] | null = null
+  /** Zepper's own views' preferences (the hints view is made later). */
+  private uiPrefs!: WebPreferences
   private hintsShowing: 'swipe' | 'link' | null = null
   private swipeArrowTimer: NodeJS.Timeout | null = null
   /** The link you're pointing at, shown in the page's bottom corner as in Chrome. */
@@ -1060,12 +1070,7 @@ export class Browser {
     this.overlay.setVisible(false)
     this.win.contentView.addChildView(this.overlay)
 
-    this.pageHints = new WebContentsView({ webPreferences: uiPrefs })
-    this.pageHints.setBackgroundColor('#00000000')
-    this.pageHints.setVisible(false)
-    this.win.contentView.addChildView(this.pageHints)
-
-    this.pageHints.webContents.on('will-navigate', (event) => event.preventDefault())
+    this.uiPrefs = uiPrefs
     this.watchShortcutRecording(this.overlay.webContents)
     for (const wc of [this.win.webContents, this.overlay.webContents]) {
       this.watchControlKey(wc)
@@ -1081,7 +1086,6 @@ export class Browser {
     }
     load(this.win.webContents, 'chrome.html')
     load(this.overlay.webContents, 'overlay.html')
-    load(this.pageHints.webContents, 'swipe.html')
 
     this.win.once('ready-to-show', () => this.win.show())
     this.win.on('resize', () => {
@@ -6021,9 +6025,50 @@ export class Browser {
     else wc.navigationHistory.goForward()
   }
 
+  /**
+   * The hints view (the swipe arrow, a link's address), over the pages and under the overlay. It's made
+   * when first needed and goes once unused for a while (HINTS_RELEASE_MS): a renderer kept for a hover.
+   */
+  private hintsView(): WebContentsView {
+    if (this.hintsRelease) clearTimeout(this.hintsRelease)
+    this.hintsRelease = null
+    if (this.pageHints && !this.pageHints.webContents.isDestroyed()) return this.pageHints
+    const view = new WebContentsView({ webPreferences: this.uiPrefs })
+    view.setBackgroundColor('#00000000')
+    view.setVisible(false)
+    const wc = view.webContents
+    wc.on('will-navigate', (event) => event.preventDefault())
+    wc.setWindowOpenHandler(() => ({ action: 'deny' }))
+    // Until it has loaded it can't be told anything: what it should show, once it can.
+    wc.once('did-finish-load', () => {
+      if (this.pageHints !== view) return
+      if (this.hintsShowing === 'link') this.sendLinkStatus()
+      else if (this.hintsShowing === 'swipe' && this.lastSwipe) this.sendSwipeArrow(...this.lastSwipe)
+    })
+    this.pageHints = view
+    const children = this.win.contentView.children
+    const under = children.indexOf(this.overlay)
+    this.win.contentView.addChildView(view, under >= 0 ? under : children.length)
+    this.callHost.load(wc, 'swipe.html')
+    return view
+  }
+
+  /** The hints view, hidden, goes after a while unused (it's made again when needed). */
+  private releaseHintsLater(): void {
+    if (this.hintsRelease) clearTimeout(this.hintsRelease)
+    this.hintsRelease = setTimeout(() => {
+      this.hintsRelease = null
+      const view = this.pageHints
+      if (!view || this.hintsShowing || this.windowClosed) return
+      this.pageHints = null
+      removeView(this.win, view)
+      if (!view.webContents.isDestroyed()) view.webContents.close()
+    }, HINTS_RELEASE_MS)
+  }
+
   /** The arrow's view, at the left or right edge of the tab's pane, halfway down. */
   private showSwipeArrow(tabId: string, direction: 'back' | 'forward', progress: number): void {
-    const arrow = this.pageHints
+    const arrow = this.hintsView()
     const rect = this.panes().find((pane) => pane.tabId === tabId)?.page
     if (!arrow || !rect || arrow.webContents.isDestroyed()) return
     if (this.swipeArrowTimer) clearTimeout(this.swipeArrowTimer)
@@ -6057,6 +6102,7 @@ export class Browser {
     if (this.hintsShowing !== 'swipe') return
     this.hintsShowing = null
     this.pageHints?.setVisible(false)
+    this.releaseHintsLater()
   }
 
   // ---------------------------------------------------------------------------
@@ -6090,6 +6136,7 @@ export class Browser {
         this.sendLinkStatus()
       }, LINK_STATUS_EXPAND_MS)
     }
+    this.hintsView()
     this.hintsShowing = 'link'
     this.sendLinkStatus()
     // The pointer moves without the link changing; the bubble keeps out of its way.
@@ -6170,6 +6217,7 @@ export class Browser {
       if (this.hintsShowing !== 'link' || this.linkStatus) return
       this.hintsShowing = null
       this.pageHints?.setVisible(false)
+      this.releaseHintsLater()
     }
     clearTimeout(timers.fade)
     if (now) done()
@@ -6177,6 +6225,7 @@ export class Browser {
   }
 
   private sendSwipeArrow(tabId: string, direction: 'back' | 'forward', progress: number, phase: 'move' | 'commit' | 'cancel'): void {
+    this.lastSwipe = [tabId, direction, progress, phase]
     const wc = this.pageHints?.webContents
     if (!wc || wc.isDestroyed()) return
     const space = this.space(this.tab(tabId)?.spaceId ?? this.activeSpaceId) ?? this.space(this.activeSpaceId)

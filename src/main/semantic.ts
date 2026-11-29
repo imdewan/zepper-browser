@@ -29,6 +29,8 @@ const MAX_NOTES = 4000
 const BATCH = 32
 /** Pages re-noted after this long (titles and content change). */
 const RENOTE_MS = 6 * 60 * 60 * 1000
+/** How long pages wait to be embedded, so they go to the helper together. */
+const EMBED_AFTER_MS = 2 * 60_000
 
 function decode(base64: string): Float32Array {
   const bytes = Buffer.from(base64, 'base64')
@@ -72,7 +74,8 @@ export class SemanticHistory {
     this.vectors.delete(url)
     this.queue.add(url)
     this.trim()
-    this.schedule(15_000)
+    // In batches, every couple of minutes: each batch wakes the helper (searching embeds what's waiting first).
+    this.schedule(EMBED_AFTER_MS)
   }
 
   /** Pages matching what you remember, best first (empty if this Mac can't do it). */
@@ -126,7 +129,7 @@ export class SemanticHistory {
     }
     this.trim()
     this.file.schedule(this.data)
-    if (this.queue.size > 0) this.schedule(15_000)
+    if (this.queue.size > 0) this.schedule(EMBED_AFTER_MS)
   }
 
   /** Deletes the file (a profile nothing uses any more). */

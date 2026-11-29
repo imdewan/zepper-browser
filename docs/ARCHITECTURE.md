@@ -121,7 +121,7 @@ Zepper uses castLabs' Electron build. Widevine is opt-in: while it's off, `compo
   - `/capture`: screenshots of each layer.
   - `/eval`: run code in the active page.
   - `/move`, `/drag`, `/wheel`: input.
-- A second, isolated instance can run alongside your own: `ZEPPER_PROFILE=<folder> ZEPPER_DEBUG_PORT=9877 node_modules/.bin/electron .` (after `npm run build`). Stop it by the process listening on its port: `kill $(lsof -ti tcp:9877 -sTCP:LISTEN)`.
+- A second, isolated instance can run alongside your own: `ZEPPER_PROFILE=<folder> ZEPPER_DEBUG_PORT=9877 node_modules/.bin/electron .` (after `npm run build`). Stop it by the process listening on its port: `kill $(lsof -ti tcp:9877 -sTCP:LISTEN)`. It keeps animating when other windows cover it, and its background tabs stay at full speed; with `ZEPPER_BENCH=1` too, they go to the background as for everyone else (for measuring memory).
 - `npm run check` runs type checking, ESLint and Prettier; CI runs the same on every push.
 
 ## Screen sharing

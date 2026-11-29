@@ -12,8 +12,26 @@ import { DeveloperLayer } from './DeveloperBar'
 import { LittleBar } from './LittleBar'
 import { Sidebar } from './Sidebar'
 
-export const GRAIN =
-  "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 .9 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E\")"
+/**
+ * The grain over a space's gradient: a small tile of noise, made once (a 160-pixel image; an SVG noise
+ * filter here cost the window's page a few megabytes, rendered at its size).
+ */
+let grainTile: string | null = null
+export function grain(): string {
+  if (grainTile) return grainTile
+  const size = 160
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = size
+  const context = canvas.getContext('2d')
+  if (!context) return (grainTile = 'none')
+  const image = context.createImageData(size, size)
+  for (let i = 0; i < image.data.length; i += 4) {
+    image.data[i] = image.data[i + 1] = image.data[i + 2] = 128
+    image.data[i + 3] = Math.round(Math.random() * 230)
+  }
+  context.putImageData(image, 0, 0)
+  return (grainTile = `url(${canvas.toDataURL('image/png')})`)
+}
 
 /** CSS variables describing the window layout, shared by both renderers. */
 export function layoutVars(snapshot: Snapshot, sidebarWidth: number, accent: string | null): React.CSSProperties {
@@ -159,7 +177,8 @@ export function Background({ theme, spaceKey, transparency = 0.5 }: BackgroundPr
           transition={{ type: 'spring', bounce: 0, duration: 0.25 }}
         />
       </AnimatePresence>
-      <div className="background-grain" style={{ backgroundImage: GRAIN, opacity: theme.texture * 0.35 }} />
+      {/* None at all without texture (most themes): nothing to draw. */}
+      {theme.texture > 0 && <div className="background-grain" style={{ backgroundImage: grain(), opacity: theme.texture * 0.35 }} />}
     </div>
   )
 }

@@ -3,6 +3,7 @@ import {
   Menu,
   components,
   ipcMain,
+  nativeImage,
   nativeTheme,
   screen,
   session,
@@ -307,14 +308,20 @@ export class Hub {
     })
     this.applyAppIcon()
     this.applySettings()
-    void intelligence.status().then((status) => {
-      this.aiStatus = status
-      for (const browser of this.browsers) browser.refresh()
-    })
-    void tidyMode().then((mode) => {
-      this.tidy = mode
-      for (const browser of this.browsers) browser.refresh()
-    })
+    // What this Mac can do: known from last time, or asked once Zepper has started (the helper starts to answer).
+    setTimeout(
+      () => {
+        void intelligence.status().then((status) => {
+          this.aiStatus = status
+          for (const browser of this.browsers) browser.refresh()
+        })
+        void tidyMode().then((mode) => {
+          this.tidy = mode
+          for (const browser of this.browsers) browser.refresh()
+        })
+      },
+      intelligence.knowsStatus() ? 0 : 8000
+    )
   }
 
   /** Chrome extensions live in the shared session; they act on the focused normal window. */
@@ -946,7 +953,10 @@ export class Hub {
       return
     }
     const dark = choice === 'dark' || (choice === 'auto' && nativeTheme.shouldUseDarkColors)
-    app.dock?.setIcon(join(__dirname, `../../resources/${dark ? 'icon-dark' : 'icon'}.png`))
+    // At 512 pixels, as large as the Dock shows it: macOS keeps the image it's given, and the 1024-pixel
+    // original cost Zepper some 40 MB more.
+    const icon = nativeImage.createFromPath(join(__dirname, `../../resources/${dark ? 'icon-dark' : 'icon'}.png`))
+    app.dock?.setIcon(icon.resize({ width: 512, height: 512, quality: 'best' }))
     this.appIconSet = true
   }
 }

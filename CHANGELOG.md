@@ -14,6 +14,13 @@ Notable changes to Zepper. The format follows [Keep a Changelog](https://keepach
 
 ### Changed
 
+- **Less memory, and faster pages.** Measured the way Cra's benchmark measures (a 1440 × 900 window, Activity Monitor's memory), Zepper with one tab uses about 280 MB instead of 350–390 MB, and 1,075 MB with 20 tabs instead of 1,140 MB; Speedometer 3.1 scores 61 instead of 50 (a plain Electron window scores 64). Where it came from:
+  - Apple Intelligence's helper no longer starts with Zepper just to say what the Mac can do (that's remembered until Zepper or macOS changes), exits 30 seconds after its last request instead of 3 minutes, and gets pages for history search by meaning in batches every 2 minutes.
+  - The ad blocker keeps three engines instead of four (the cookie notice blocker's lists have one of their own, instead of a copy of every list with them) and one copy of the scripts they inject.
+  - The view for the swipe arrow and a link's address is made when first needed, and goes after two minutes unused.
+  - The Dock icon (for a Light or Dark app icon) is kept at 512 pixels, as large as the Dock shows it, instead of 1024.
+  - A theme's grain is a small tile, and isn't drawn at all without texture.
+  - On pages, the ad blocker watches for elements its generic rules hide in the page itself, not in every frame, and less often while a page is changing fast; the password manager listens to clicks and keys only once a sign-in field has been used.
 - **The loading bar shows how far a page has loaded** instead of pulsing: it starts as the page is asked for, moves on as the site answers, the page is read and its images, scripts and data arrive, and fills when it's done.
 
 ## [0.2.3] - 2026-11-25

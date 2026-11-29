@@ -716,6 +716,8 @@ const DRM_NEEDED_EVENT = 'zepper-drm-needed'
 interface CosmeticsResponse {
   styles: string
   scripts: string[]
+  /** Whether generic rules apply to the page at all (see AdBlock). */
+  generic?: boolean
 }
 
 // ---- Site compatibility -----------------------------------------------------------
@@ -951,21 +953,37 @@ function applyCosmetics(): void {
       // A broken scriptlet must never break the page.
     }
   }
-  watchDomForGenericRules()
+  // Not where nothing's blocked (protections off for the site, Zepper's pages): nothing to look for. Nor
+  // in frames: an ad in a frame is the frame (hidden from the page around it, or blocked), and watching
+  // every frame's changes slowed pages built of frames (editors, apps) by several percent. Frames still
+  // get their site's own rules (above) and the network blocking.
+  if (response.generic && window === window.top) watchDomForGenericRules()
 }
 
 /**
  * Asks for generic hiding rules matching the classes, ids and links on the page, as it changes: the
- * whole page once it has loaded, then only what each change adds or alters, in idle time.
+ * whole page once it has loaded, then only what each change adds or alters. The page's own changes
+ * only note what changed (a busy page, rebuilding its lists, mustn't pay for this as it goes); looking
+ * through it happens in idle time, a slice at a time.
  */
+/** How long a page that nothing generic matched is watched for. */
+const GENERIC_WATCH_MS = 20_000
+/** Changes a second past which a page counts as busy, and how long a busy page first isn't watched. */
+const BUSY_RECORDS = 500
+const BUSY_PAUSE_MS = 2000
+
 function watchDomForGenericRules(): void {
   const seen = { classes: new Set<string>(), ids: new Set<string>(), hrefs: new Set<string>() }
   // A page churning out new names can't make this unbounded: past this, it stops watching.
   const PAGE_CAP = 50_000
   const PER_FLUSH = 2000
+  /** Elements added (with what's inside them) and elements whose class or id changed, to look at. */
+  const roots: Element[] = []
   const pending = new Set<Element>()
   let scheduled = false
   let observer: MutationObserver | null = null
+  /** Whether any of the rules has matched something here (a page with ads to hide keeps being watched). */
+  let matched = false
   const full = (): boolean => seen.classes.size + seen.ids.size + seen.hrefs.size > PAGE_CAP
 
   const note = (el: Element, fresh: { classes: string[]; ids: string[]; hrefs: string[] }): void => {
@@ -986,17 +1004,25 @@ function watchDomForGenericRules(): void {
     }
   }
 
-  const flush = async (): Promise<void> => {
+  const flush = async (deadline?: IdleDeadline): Promise<void> => {
     scheduled = false
     const fresh = { classes: [] as string[], ids: [] as string[], hrefs: [] as string[] }
     let checked = 0
+    // What was added: each still on the page, and what's inside it.
+    while (roots.length > 0 && checked < PER_FLUSH && (!deadline || deadline.timeRemaining() > 1 || checked === 0)) {
+      const root = roots.shift()!
+      if (!root.isConnected) continue
+      if (root.matches('[class],[id],a[href]')) pending.add(root)
+      for (const el of root.querySelectorAll('[class],[id],a[href]')) pending.add(el)
+      checked++
+    }
     for (const el of pending) {
       pending.delete(el)
       note(el, fresh)
       if (++checked >= PER_FLUSH) break
     }
     // More left over (a big change): the rest next time round.
-    if (pending.size > 0) schedule()
+    if (pending.size > 0 || roots.length > 0) schedule()
     if (full()) {
       observer?.disconnect()
       pending.clear()
@@ -1004,7 +1030,10 @@ function watchDomForGenericRules(): void {
     if (fresh.classes.length + fresh.ids.length + fresh.hrefs.length === 0) return
     try {
       const response = (await ipcRenderer.invoke(COSMETICS_DOM_CHANNEL, { url: location.href, ...fresh })) as CosmeticsResponse
-      if (response.styles) webFrame.insertCSS(response.styles, { cssOrigin: 'user' })
+      if (response.styles) {
+        matched = true
+        webFrame.insertCSS(response.styles, { cssOrigin: 'user' })
+      }
     } catch {
       // Ignore: the page just keeps the rules it already has.
     }
@@ -1013,31 +1042,66 @@ function watchDomForGenericRules(): void {
   function schedule(): void {
     if (scheduled) return
     scheduled = true
-    // When the page is idle, but within a second.
-    const run = (): void => void flush()
-    window.requestIdleCallback(run, { timeout: 1000 })
+    // When the page is idle, but within two seconds.
+    window.requestIdleCallback((deadline) => void flush(deadline), { timeout: 2000 })
   }
 
-  const add = (root: Element): void => {
-    if (root.matches('[class],[id],a[href]')) pending.add(root)
-    for (const el of root.querySelectorAll('[class],[id],a[href]')) pending.add(el)
+  // A page changing faster than BUSY_RECORDS a second (an app rebuilding its lists, a benchmark) isn't
+  // watched for a while: Chromium makes a record of every change for an observer, which slowed busy
+  // pages by several percent. When watching starts again, the whole page is looked at once more.
+  let burstStart = 0
+  let burst = 0
+  let backOff = BUSY_PAUSE_MS
+  let stopped = false
+  const watching = { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'id'] }
+  const resume = (): void => {
+    if (!observer || stopped || full()) return
+    roots.push(document.documentElement)
+    schedule()
+    observer.observe(document.documentElement, watching)
   }
 
   document.addEventListener('DOMContentLoaded', () => {
-    if (document.documentElement) add(document.documentElement)
+    if (document.documentElement) roots.push(document.documentElement)
     schedule()
     observer = new MutationObserver((records) => {
       if (full()) return
-      for (const record of records) {
-        if (record.type === 'attributes') {
-          if (record.target instanceof Element) pending.add(record.target)
-        } else {
-          for (const node of record.addedNodes) if (node instanceof Element) add(node)
-        }
+      const now = performance.now()
+      if (now - burstStart > 1000) {
+        // A quiet second: the next busy spell starts from a short pause again.
+        if (burst < BUSY_RECORDS) backOff = BUSY_PAUSE_MS
+        burstStart = now
+        burst = 0
       }
-      if (pending.size > 0) schedule()
+      burst += records.length
+      if (burst > BUSY_RECORDS) {
+        observer?.disconnect()
+        roots.length = 0
+        burst = 0
+        setTimeout(resume, backOff)
+        backOff = Math.min(backOff * 2, 60_000)
+        return
+      }
+      for (const record of records) {
+        if (record.type === 'attributes') pending.add(record.target as Element)
+        else for (const node of record.addedNodes) if (node.nodeType === Node.ELEMENT_NODE) roots.push(node as Element)
+      }
+      // A page making and dropping lots of elements faster than idle time comes: just the newest.
+      if (roots.length > PAGE_CAP) roots.splice(0, roots.length - PAGE_CAP)
+      if (pending.size > 0 || roots.length > 0) schedule()
     })
-    observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'id'] })
+    observer.observe(document.documentElement, watching)
+    // A page with nothing these rules hide after its first 20 seconds (an app, a document, a benchmark)
+    // stops being watched, as uBlock Origin does: Chromium makes a record of every change for an
+    // observer, which slowed busy pages by several percent. Its own hiding rules and the network
+    // blocking go on regardless.
+    setTimeout(() => {
+      if (matched) return
+      stopped = true
+      observer?.disconnect()
+      roots.length = 0
+      pending.clear()
+    }, GENERIC_WATCH_MS)
   })
 }
 
@@ -1232,6 +1296,8 @@ function credentialField(target: EventTarget | null): [HTMLInputElement, Credent
 /** The password field belonging with a username field (same form, or the next password input on the page). */
 function passwordAfter(input: HTMLInputElement): HTMLInputElement | null {
   const scope: ParentNode = scopeOf(input)
+  // Usually there's no password field at all: known without listing every input.
+  if (!scope.querySelector('input[type="password"]')) return null
   const fields = [...scope.querySelectorAll<HTMLInputElement>('input')]
   const after = fields.slice(fields.indexOf(input) + 1)
   return after.find((f) => f.type === 'password' && visible(f)) ?? null
@@ -1272,6 +1338,23 @@ function watchCredentials(): void {
     document.addEventListener('mousedown', track, { capture: true, passive: true })
   }
 
+  // Until a sign-in field is focused, the page only has the focus listener: a page without one (most of
+  // them) doesn't pay for listening to every click, key and scroll.
+  const waiting: [string, EventListener, AddEventListenerOptions | boolean][] = []
+  const listen = <K extends keyof DocumentEventMap>(
+    type: K,
+    handler: (event: DocumentEventMap[K]) => void,
+    options: AddEventListenerOptions | boolean
+  ): void => {
+    waiting.push([type, handler as EventListener, options])
+  }
+  let engaged = false
+  const engage = (): void => {
+    if (engaged) return
+    engaged = true
+    for (const [type, handler, options] of waiting) document.addEventListener(type, handler, options)
+  }
+
   const report = (type: 'focus' | 'blur', field?: [HTMLInputElement, CredentialField]): void => {
     if (filling && type === 'focus') return
     const box = field?.[0].getBoundingClientRect()
@@ -1288,12 +1371,13 @@ function watchCredentials(): void {
     (event) => {
       const field = credentialField(realTarget(event))
       if (!field) return
+      engage()
       focused = field
       report('focus', field)
     },
     true
   )
-  document.addEventListener(
+  listen(
     'focusout',
     (event) => {
       if (focused && realTarget(event) === focused[0] && !filling) report('blur')
@@ -1309,7 +1393,7 @@ function watchCredentials(): void {
     dropdownOpen = open
     inList = false
   })
-  document.addEventListener(
+  listen(
     'keydown',
     (event) => {
       if (!dropdownOpen || !focused || realTarget(event) !== focused[0]) return
@@ -1327,7 +1411,7 @@ function watchCredentials(): void {
   )
 
   // The list doesn't follow the page as it scrolls; it closes, and clicking the field brings it back.
-  document.addEventListener(
+  listen(
     'scroll',
     () => {
       if (!dropdownOpen) return
@@ -1336,7 +1420,7 @@ function watchCredentials(): void {
     },
     { capture: true, passive: true }
   )
-  document.addEventListener(
+  listen(
     'mousedown',
     (event) => {
       if (!dropdownOpen && focused && realTarget(event) === focused[0]) report('focus', focused)
@@ -1384,8 +1468,8 @@ function watchCredentials(): void {
     offered = key
     ipcRenderer.send(PASSWORDS_CHANNEL, { type: 'submit', username: user?.value ?? '', password: pass.value })
   }
-  document.addEventListener('submit', (event) => event.target instanceof HTMLFormElement && capture(event.target), true)
-  document.addEventListener(
+  listen('submit', (event) => event.target instanceof HTMLFormElement && capture(event.target), true)
+  listen(
     'click',
     (event) => {
       const button = (event.target as Element | null)?.closest?.('button, input[type="submit"], [role="button"]')
@@ -1393,7 +1477,7 @@ function watchCredentials(): void {
     },
     true
   )
-  document.addEventListener(
+  listen(
     'keydown',
     (event) => {
       if (event.key === 'Enter' && event.target instanceof HTMLInputElement && event.target.type === 'password') {

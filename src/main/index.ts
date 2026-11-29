@@ -41,9 +41,10 @@ protocol.registerSchemesAsPrivileged([
 // A second, isolated instance with its own profile (for automated checks, and trying an update).
 if (process.env['ZEPPER_PROFILE']) {
   app.setPath('userData', process.env['ZEPPER_PROFILE'])
-  // Test instances usually sit behind other windows; keep animating there.
+  // Test instances usually sit behind other windows; keep animating there (as if on screen). When
+  // measuring (ZEPPER_BENCH), tabs out of sight still go to the background, as for everyone else.
   app.commandLine.appendSwitch('disable-backgrounding-occluded-windows')
-  app.commandLine.appendSwitch('disable-renderer-backgrounding')
+  if (!process.env['ZEPPER_BENCH']) app.commandLine.appendSwitch('disable-renderer-backgrounding')
   // A packaged test copy keeps out of your Keychain (it's signed differently, so macOS would ask).
   if (app.isPackaged) app.commandLine.appendSwitch('use-mock-keychain')
 }

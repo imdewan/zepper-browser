@@ -78,17 +78,17 @@ const COOKIE_LISTS: ListSource[] = [
 
 /**
  * Each engine Zepper keeps, and its lists. A site's requests to itself only go through the first-party
- * ones, as in Brave's Standard mode: Brave's first-party ads and app promos, and the cookie notice
- * blocker.
+ * ones, as in Brave's Standard mode: Brave's first-party ads and app promos. The cookie notice blocker
+ * has an engine of its own, consulted after the others where cookie banners are hidden (one engine per
+ * combination held every list twice, some 12 MB more).
  */
-type EngineKind = 'base' | 'full' | 'firstParty' | 'firstPartyFull'
+type EngineKind = 'base' | 'firstParty' | 'cookies'
 /** Raised when what goes into an engine changes, so the ones saved before are built again. */
-const ENGINE_REVISION = 3
+const ENGINE_REVISION = 4
 const ENGINES: Record<EngineKind, { lists: (ListSource & { optional?: boolean })[]; file: string }> = {
   base: { lists: LISTS, file: `adblock-r${ENGINE_REVISION}.bin` },
-  full: { lists: [...LISTS, ...COOKIE_LISTS], file: `adblock-r${ENGINE_REVISION}-cookies.bin` },
   firstParty: { lists: FIRST_PARTY_LISTS, file: `adblock-r${ENGINE_REVISION}-1p.bin` },
-  firstPartyFull: { lists: [...FIRST_PARTY_LISTS, ...COOKIE_LISTS], file: `adblock-r${ENGINE_REVISION}-1p-cookies.bin` }
+  cookies: { lists: COOKIE_LISTS, file: `adblock-r${ENGINE_REVISION}-cookies.bin` }
 }
 
 /**
@@ -274,6 +274,8 @@ export const COSMETICS_DOM_CHANNEL = 'zepper:cosmetics-dom'
 export interface CosmeticsResponse {
   styles: string
   scripts: string[]
+  /** Whether generic rules apply to the page at all (so the page script watches its DOM for them). */
+  generic?: boolean
 }
 
 /** What every request hook gets: enough to tell which page a request belongs to. */
@@ -354,6 +356,17 @@ function topUrlOf(frame: WebFrameMain | null | undefined, fallback: string): str
 /** Most class names, ids or links looked up per request from a page. */
 const MAX_DOM_TOKENS = 2000
 
+/** Hiding rules and scripts from several engines, as one. */
+function merged(results: { styles: string; scripts: string[] }[]): CosmeticsResponse {
+  return {
+    styles: results
+      .map((r) => r.styles)
+      .filter(Boolean)
+      .join('\n'),
+    scripts: results.flatMap((r) => r.scripts)
+  }
+}
+
 export class AdBlock {
   /**
    * The engines in use (see ENGINES): the ones with the cookie notice blocker are loaded while that's
@@ -381,7 +394,7 @@ export class AdBlock {
   constructor(private readonly onBlocked: (webContentsId: number) => void) {
     ipcMain.on(COSMETICS_CHANNEL, (event, url: string) => {
       const page = topUrlOf(event.senderFrame, url)
-      event.returnValue = this.blocksOn(page) ? this.cosmetics(url, page) : { styles: '', scripts: [] }
+      event.returnValue = this.blocksOn(page) ? { ...this.cosmetics(url, page), generic: this.enabled } : { styles: '', scripts: [] }
     })
     ipcMain.handle(COSMETICS_DOM_CHANNEL, (event, payload: { url: string; classes: string[]; ids: string[]; hrefs: string[] }) => {
       // Pages shape what the preload sends (class names, links), so it's bounded here too.
@@ -400,7 +413,7 @@ export class AdBlock {
 
   /** The engines needed now: the cookie notice blocker's only while it's turned on. */
   private kinds(): EngineKind[] {
-    return this.annoyances ? ['base', 'firstParty', 'full', 'firstPartyFull'] : ['base', 'firstParty']
+    return this.annoyances ? ['base', 'firstParty', 'cookies'] : ['base', 'firstParty']
   }
 
   async start(): Promise<void> {
@@ -415,6 +428,7 @@ export class AdBlock {
       })
       .catch(() => {})
     for (const kind of this.kinds()) this.engines[kind] ??= await this.load(kind)
+    this.shareResources()
     setInterval(() => void this.refresh(), CHECK_EVERY_MS).unref()
   }
 
@@ -445,6 +459,7 @@ export class AdBlock {
         // Unless cookie banners were allowed again meanwhile.
         if (engine && this.kinds().includes(kind)) this.engines[kind] = engine
       }
+      this.shareResources()
     } finally {
       this.refreshing = false
     }
@@ -498,13 +513,26 @@ export class AdBlock {
   }
 
   /**
-   * The engine for a page (or for its requests to its own site): with the cookie notice lists, unless
-   * cookie banners are allowed there.
+   * The engines for a page (or for its requests to its own site), in order: the lists, then the cookie
+   * notice blocker's, unless cookie banners are allowed there.
    */
-  private engineFor(pageUrl: string | undefined, firstParty = false): Engine | null {
-    const cookies = this.annoyances && this.protects(pageUrl, 'cookieBanners')
-    const plain = this.engines[firstParty ? 'firstParty' : 'base'] ?? null
-    return (cookies && this.engines[firstParty ? 'firstPartyFull' : 'full']) || plain
+  private enginesFor(pageUrl: string | undefined, firstParty = false): Engine[] {
+    const main = this.engines[firstParty ? 'firstParty' : 'base']
+    const cookies = this.annoyances && this.protects(pageUrl, 'cookieBanners') ? this.engines.cookies : null
+    return [main, cookies].filter((engine): engine is Engine => !!engine)
+  }
+
+  /**
+   * The engines share one copy of the scripts and stand-ins they inject (uBlock Origin's and Brave's
+   * resources), which each would otherwise hold its own of.
+   */
+  private shareResources(): void {
+    const shared = this.engines.base?.blocker.resources
+    if (!shared) return
+    for (const kind of ['firstParty', 'cookies'] as const) {
+      const engine = this.engines[kind]
+      if (engine) engine.blocker.resources = shared
+    }
   }
 
   /** When the filter lists on disk were last downloaded (0 if never). */
@@ -528,13 +556,13 @@ export class AdBlock {
   setAnnoyances(on: boolean): void {
     if (on === this.annoyances) return
     this.annoyances = on
-    const kinds = ['full', 'firstPartyFull'] as const
-    if (!on) for (const kind of kinds) delete this.engines[kind]
+    if (!on) delete this.engines.cookies
     else if (this.started)
-      for (const kind of kinds)
-        void this.load(kind).then((engine) => {
-          if (this.annoyances) this.engines[kind] = engine
-        })
+      void this.load('cookies').then((engine) => {
+        if (!this.annoyances) return
+        this.engines.cookies = engine
+        this.shareResources()
+      })
   }
 
   setProtections(protections: { httpsUpgrade: boolean; cleanLinks: boolean; crossSiteCookies: boolean }): void {
@@ -628,14 +656,19 @@ export class AdBlock {
       if (upgraded || cleaned) return callback({ redirectURL: upgraded ?? cleaned! })
     }
     const page = pageUrlOf(details)
-    const engine = this.engineFor(page, isFirstParty(details))
-    if (!engine || !this.blocksOn(page) || details.resourceType === 'mainFrame') return callback({})
+    const engines = this.enginesFor(page, isFirstParty(details))
+    if (engines.length === 0 || !this.blocksOn(page) || details.resourceType === 'mainFrame') return callback({})
     const request = fromElectronDetails(details)
-    const { redirect, match, exception } = engine.blocker.match(request)
-    if (redirect) return callback({ redirectURL: this.resourceUrl(redirect) })
-    if (match) return callback({ cancel: true })
-    // The rules for this method only, unless the lists made an exception for the request.
-    if (exception || !engine.byMethod.get(details.method)?.match(request).match) return callback({})
+    // The lists first, then the cookie notice blocker's: the first that blocks, redirects or makes an
+    // exception for the request decides.
+    for (const engine of engines) {
+      const { redirect, match, exception } = engine.blocker.match(request)
+      if (redirect) return callback({ redirectURL: this.resourceUrl(redirect) })
+      if (match) return callback({ cancel: true })
+      if (exception) return callback({})
+    }
+    // The rules for this method only.
+    if (!engines.some((engine) => engine.byMethod.get(details.method)?.match(request).match)) return callback({})
     if (details.webContentsId !== undefined) this.onBlocked(details.webContentsId)
     callback({ cancel: true })
   }
@@ -653,7 +686,8 @@ export class AdBlock {
       callback({ ...response, responseHeaders: headers })
     }
     const page = pageUrlOf(details)
-    const blocker = this.engineFor(page)?.blocker
+    // The lists' header rules (a page's CSP); the cookie notice blocker has none.
+    const blocker = this.engines.base?.blocker
     if (!blocker || !this.blocksOn(page)) return done({})
     blocker.onHeadersReceived(details, done)
   }
@@ -661,44 +695,51 @@ export class AdBlock {
   /** Hostname-specific hiding rules, generic base rules and scriptlets for a page. */
   private cosmetics(url: string, pageUrl: string): CosmeticsResponse {
     const empty = { styles: '', scripts: [] }
-    const blocker = this.engineFor(pageUrl)?.blocker
-    if (!blocker || !this.enabled || !/^https?:/.test(url)) return empty
+    const engines = this.enginesFor(pageUrl)
+    if (engines.length === 0 || !this.enabled || !/^https?:/.test(url)) return empty
     const { hostname, domain } = parse(url)
     if (!hostname) return empty
-    const result = blocker.getCosmeticsFilters({
-      url,
-      hostname,
-      domain,
-      getBaseRules: true,
-      getInjectionRules: true,
-      getExtendedRules: false,
-      getRulesFromHostname: true,
-      getRulesFromDOM: false
-    })
-    return { styles: result.styles, scripts: result.scripts }
+    return merged(
+      engines.map(({ blocker }) =>
+        blocker.getCosmeticsFilters({
+          url,
+          hostname,
+          domain,
+          getBaseRules: true,
+          getInjectionRules: true,
+          getExtendedRules: false,
+          getRulesFromHostname: true,
+          getRulesFromDOM: false
+        })
+      )
+    )
   }
 
   /** Generic class/id/href hiding rules for what the page actually contains. */
   private domCosmetics(payload: { url: string; classes: string[]; ids: string[]; hrefs: string[] }, pageUrl: string): CosmeticsResponse {
     const empty = { styles: '', scripts: [] }
-    const blocker = this.engineFor(pageUrl)?.blocker
-    if (!blocker || !this.enabled) return empty
+    const engines = this.enginesFor(pageUrl)
+    if (engines.length === 0 || !this.enabled) return empty
     const { hostname, domain } = parse(payload.url)
     if (!hostname) return empty
-    const result = blocker.getCosmeticsFilters({
-      url: payload.url,
-      hostname,
-      domain,
-      classes: payload.classes,
-      ids: payload.ids,
-      hrefs: payload.hrefs,
-      getBaseRules: false,
-      getInjectionRules: false,
-      getExtendedRules: false,
-      getRulesFromHostname: false,
-      getRulesFromDOM: true
-    })
-    return { styles: result.styles, scripts: [] }
+    const { styles } = merged(
+      engines.map(({ blocker }) =>
+        blocker.getCosmeticsFilters({
+          url: payload.url,
+          hostname,
+          domain,
+          classes: payload.classes,
+          ids: payload.ids,
+          hrefs: payload.hrefs,
+          getBaseRules: false,
+          getInjectionRules: false,
+          getExtendedRules: false,
+          getRulesFromHostname: false,
+          getRulesFromDOM: true
+        })
+      )
+    )
+    return { styles, scripts: [] }
   }
 
   /** Whether the lists are due: saved too long ago, or never (a first download that failed is retried). */
