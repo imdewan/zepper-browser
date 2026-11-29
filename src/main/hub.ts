@@ -36,9 +36,9 @@ import { Extensions } from './extensions'
 import { tidyMode, type TidyMode } from './tidy'
 import { intelligence } from './ai'
 import { ZoomLevels } from './zoom'
-import { SECURE_DNS_SERVERS } from '@shared/settings'
 import { attachLoadProgress } from './load-progress'
 import { Archive } from './archive'
+import { SECURE_DNS_SERVERS, routeLink, spaceOfTarget } from '@shared/settings'
 import type { SettingsStore } from './settings-store'
 import { CertificateStore } from './site'
 import { PASSWORDS_CHANNEL, type PageMessage } from './autofill'
@@ -540,8 +540,16 @@ export class Hub {
     })
   }
 
-  /** Opens a link or file from another app in the window you're using. */
+  /**
+   * Opens a link or file from another app where Air Traffic Control sends it (Settings › Links): a Little
+   * Window, a space of yours in the main window, or, as it always has, the window you're using.
+   */
   openUrl(url: string): void {
+    const { linkRoutes, otherLinksTo } = this.services.settings.get()
+    const to = routeLink(url, linkRoutes, otherLinksTo)
+    if (to === 'little') return void this.openLittleWindow(url)
+    const spaceId = spaceOfTarget(to)
+    if (spaceId && this.main?.hasSpace(spaceId)) return this.main.openFromOutside(url, spaceId)
     this.focusedNormal().openFromOutside(url)
   }
 

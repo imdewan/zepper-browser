@@ -271,7 +271,8 @@ function ImportStep(): React.JSX.Element {
         else
           parts.push(
             `${reply.tabs.toLocaleString()} tab${reply.tabs === 1 ? '' : 's'}` +
-              (reply.spaces ? ` in ${reply.spaces} new space${reply.spaces === 1 ? '' : 's'}` : '')
+              (reply.spaces ? ` in ${reply.spaces} new space${reply.spaces === 1 ? '' : 's'}` : '') +
+              (reply.routes ? ` and ${reply.routes} Air Traffic Control route${reply.routes === 1 ? '' : 's'}` : '')
           )
       } else if (kind === 'history') {
         const reply = await zepper.vault({ type: 'importHistory', source: source.id, profile: pick.profile })

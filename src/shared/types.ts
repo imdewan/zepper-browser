@@ -511,7 +511,8 @@ export interface VaultReplies {
   sources: ImportSource[]
   importBrowser: ImportResult | { error: string }
   importHistory: { added: number; updated: number } | { error: string }
-  importTabs: { tabs: number; spaces: number } | { error: string }
+  /** routes: Arc's Air Traffic Control routes that came along (importing from Arc). */
+  importTabs: { tabs: number; spaces: number; routes?: number } | { error: string }
   /** null: you closed the file dialog. */
   importFile: ImportResult | { error: string } | null
   export: { saved: string | null; error?: string }
@@ -697,6 +698,8 @@ export type Command =
   | { type: 'ui.openHistory' }
   /** History's Archived Tabs (see auto archive in Settings › Tabs). */
   | { type: 'ui.openArchive' }
+  /** Settings › Links: Arc's Air Traffic Control routes, as Zepper's. */
+  | { type: 'links.importArc' }
   /** A Little Window (⌥⌘N), on the command bar. */
   | { type: 'little.open' }
   /** A Little Window's page goes to your main window: into a space there, or the one its sign-ins come from. */

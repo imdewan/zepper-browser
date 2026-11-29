@@ -45,6 +45,8 @@ import {
   PEEK_HOVER_EXTRA,
   PIP_WIDTH,
   PROTECTIONS,
+  type LinkRoute,
+  type LinkTarget,
   type MemorySaverMode,
   type Protection,
   type Settings
@@ -105,7 +107,8 @@ import { developerHost, isDeveloping, toggleDeveloperHost } from './developer'
 import { fillReader, readArticle, readerPage, type Article } from './reader'
 import { disguiseFor, guardTab, type Disguise } from './fingerprint'
 import { fingerprintSeed } from './shields'
-import { isFolder, type ImportedItem, type ImportedSession } from './session-import'
+import { isFolder, readArcRouting, type ImportedItem, type ImportedSession } from './session-import'
+import type { ArcDestination } from './arc-routes'
 import { fetchPageMeta } from './page-meta'
 import { searchSuggestions, suggest } from './suggest'
 import { BROWSING_PARTITION } from './extensions'
@@ -2101,6 +2104,8 @@ export class Browser {
         this.setOverlayMode('full')
         this.overlay.webContents.focus()
         return this.emit({ type: 'history.open' }, 'overlay')
+      case 'links.importArc':
+        return this.importArcRoutesNow()
       case 'little.open':
         return void this.hub.openLittleWindow(undefined, this.originalSpaceId(this.activeSpaceId))
       case 'little.openInWindow':
@@ -2816,7 +2821,7 @@ export class Browser {
    * Pinned tabs and folders stay pinned, and Arc's favourites become this space's Essentials.
    * Tabs load when you open them.
    */
-  importSession(session: ImportedSession, browserName: string): { tabs: number; spaces: number } {
+  importSession(session: ImportedSession, browserName: string): { tabs: number; spaces: number; routes?: number } {
     const current = this.space(this.activeSpaceId) ?? this.spaces[0]
     const empty = (space: Space): boolean => space.pinnedItems.length === 0 && !this.tabs.some((t) => t.spaceId === space.id)
     const startedEmpty = empty(current)
@@ -2862,7 +2867,67 @@ export class Browser {
     }
     this.syncPinnedOrder()
     this.broadcast()
-    return { tabs, spaces }
+    // Arc's Air Traffic Control comes along, to the spaces its tabs just went to.
+    const routes = browserName === 'Arc' ? this.importArcRoutes() : null
+    return { tabs, spaces, ...(routes?.added ? { routes: routes.added } : {}) }
+  }
+
+  /**
+   * Arc's Air Traffic Control routes, as Zepper's (Settings › Links): a route to one of Arc's spaces goes
+   * to your space of the same name (as importing Arc's tabs names them). Routes Zepper already has, to
+   * spaces you don't have, or by the app a link comes from are left out. Arc's "everything else" comes
+   * too, unless you've chosen your own. null: Arc has no routes here.
+   */
+  importArcRoutes(): { added: number; left: number } | null {
+    let arc: ReturnType<typeof readArcRouting>
+    try {
+      arc = readArcRouting()
+    } catch {
+      return null
+    }
+    if (!arc) return null
+    const { routing, spaceNames } = arc
+    const target = (to: ArcDestination): LinkTarget | null => {
+      if (to.kind === 'little') return 'little'
+      if (to.kind === 'recent') return 'window'
+      const name = spaceNames.get(to.arcSpaceId)?.toLowerCase()
+      const space = name ? this.spaces.find((s) => s.name.toLowerCase() === name) : undefined
+      return space ? `space:${space.id}` : null
+    }
+    const have = this.settings.linkRoutes ?? []
+    const known = new Set(have.map((r) => `${r.match}\n${r.text.toLowerCase()}`))
+    const added: LinkRoute[] = []
+    let left = routing.skipped
+    for (const route of routing.routes) {
+      const to = target(route.to)
+      const key = `${route.match}\n${route.text.toLowerCase()}`
+      if (!to || known.has(key)) {
+        if (!to) left++
+        continue
+      }
+      known.add(key)
+      added.push({ id: randomUUID(), match: route.match, text: route.text, to })
+    }
+    const otherwise = routing.otherwise && target(routing.otherwise)
+    const patch: Partial<Settings> = {}
+    if (added.length) patch.linkRoutes = [...have, ...added]
+    if (otherwise && (this.settings.otherLinksTo ?? 'window') === 'window') patch.otherLinksTo = otherwise
+    if (Object.keys(patch).length) this.settingsStore.update(patch)
+    return { added: added.length, left }
+  }
+
+  /** Settings › Links › Import from Arc: its routes, and what came of it. */
+  private importArcRoutesNow(): void {
+    const result = this.importArcRoutes()
+    const message = !result
+      ? 'Arc’s Air Traffic Control wasn’t found'
+      : result.added
+        ? `Brought over ${result.added} ${result.added === 1 ? 'route' : 'routes'} from Arc`
+        : 'No new routes to bring over from Arc'
+    const description = result?.left
+      ? `${result.left} of Arc’s went to spaces you don’t have here, or by the app a link came from, which Zepper isn’t told.`
+      : undefined
+    this.toast({ id: 'arc-routes', message, ...(description ? { description } : {}), timeout: 6000 })
   }
 
   private addImportedPinned(space: Space, parent: Folder | null, items: ImportedItem[]): number {
@@ -4460,9 +4525,9 @@ export class Browser {
     for (const path of filePaths) this.openTab(pathToFileURL(path).href)
   }
 
-  /** A link or file opened from another app (Zepper as the default browser). */
-  openFromOutside(url: string): void {
-    this.openTab(url)
+  /** A link or file opened from another app (Zepper as the default browser), in a space of yours (a route's) or the one you're in. */
+  openFromOutside(url: string, spaceId?: string): void {
+    this.openTab(url, spaceId && this.space(spaceId) ? { spaceId } : {})
     if (this.win.isMinimized()) this.win.restore()
     this.win.show()
   }

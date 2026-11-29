@@ -34,6 +34,77 @@ export type SearchEngineId = 'google' | 'duckduckgo' | 'bing' | 'brave' | 'kagi'
 
 export type SecureDns = 'off' | 'automatic' | 'cloudflare' | 'quad9' | 'google'
 
+/** How an Air Traffic Control route picks links: by what the address contains, starts with or is, its site, or a pattern. */
+export type LinkMatch = 'contains' | 'startsWith' | 'is' | 'domain' | 'regex'
+
+export const LINK_MATCH_LABELS: Record<LinkMatch, string> = {
+  contains: 'Contains',
+  startsWith: 'Starts with',
+  is: 'Is',
+  domain: 'Site is',
+  regex: 'Matches pattern'
+}
+
+/** Where a link from another app opens: the window you're using, a Little Window, or one of your spaces (by id). */
+export type LinkTarget = 'window' | 'little' | `space:${string}`
+
+/** Air Traffic Control: links from other apps that match go somewhere of their own (Settings › Links). */
+export interface LinkRoute {
+  id: string
+  match: LinkMatch
+  text: string
+  to: LinkTarget
+}
+
+const SCHEME = /^[a-z][a-z0-9+.-]*:\/\//
+/** An address without its scheme or www., for comparing: "https://www.example.com/a" → "example.com/a". */
+const bare = (text: string): string =>
+  text
+    .trim()
+    .toLowerCase()
+    .replace(SCHEME, '')
+    .replace(/^www\./, '')
+
+/** Whether a route takes a link. Text is compared without case, and addresses without their scheme or www. */
+export function linkMatches(url: string, route: Pick<LinkRoute, 'match' | 'text'>): boolean {
+  const text = route.text.trim()
+  if (!text) return false
+  switch (route.match) {
+    case 'contains':
+      return url.toLowerCase().includes(text.toLowerCase())
+    case 'startsWith':
+      return bare(url).startsWith(bare(text))
+    case 'is':
+      return bare(url).replace(/\/$/, '') === bare(text).replace(/\/$/, '')
+    case 'domain': {
+      let host: string
+      try {
+        host = new URL(url).hostname.toLowerCase().replace(/^www\./, '')
+      } catch {
+        return false
+      }
+      const site = bare(text).replace(/[/?#].*$/, '')
+      return host === site || host.endsWith(`.${site}`)
+    }
+    case 'regex':
+      try {
+        return new RegExp(text, 'i').test(url)
+      } catch {
+        return false
+      }
+  }
+}
+
+/** Where a link from another app goes: the first route that takes it, or where everything else goes. */
+export function routeLink(url: string, routes: LinkRoute[] | undefined, otherwise: LinkTarget | undefined): LinkTarget {
+  return (routes ?? []).find((route) => linkMatches(url, route))?.to ?? otherwise ?? 'window'
+}
+
+/** The space a target is, if it's one. */
+export function spaceOfTarget(target: LinkTarget): string | null {
+  return target.startsWith('space:') ? target.slice('space:'.length) : null
+}
+
 /** Protections that can be turned off for one site from the lock icon. */
 export type MemorySaverMode = 'moderate' | 'balanced' | 'maximum'
 
@@ -99,6 +170,10 @@ export interface Settings {
   autoArchive: boolean
   /** After how many hours unopened (12, as in Arc, a day, a week or 30 days). */
   autoArchiveHours: number
+  /** Air Traffic Control: where links from other apps go, by route, first match first. */
+  linkRoutes: LinkRoute[]
+  /** Where links from other apps that no route takes go. */
+  otherLinksTo: LinkTarget
   /** Apple Intelligence features (summaries, answers, translation, history by meaning, AI Tidy). */
   aiFeatures: boolean
   /** Offer to translate pages that aren't in your language (on-device). */
@@ -226,6 +301,8 @@ export const DEFAULT_SETTINGS: Settings = {
   staleTabDays: 3,
   autoArchive: false,
   autoArchiveHours: 12,
+  linkRoutes: [],
+  otherLinksTo: 'window',
   aiFeatures: true,
   offerTranslation: true,
   translateTo: '',

@@ -16,6 +16,7 @@ What Zepper does today, by area. See [ARCHITECTURE.md](ARCHITECTURE.md) for how 
 - Address pill with the site's lock (certificate, permissions, cookies, per-site ad blocking), and on hover a copy button and **⋯**, a menu of everything you can do with the page, as in Arc: copy the link (or as Markdown) and share it, Reader Mode, translate, summarise or ask, capture and Portrait Mode, find and zoom, Developer Mode, DevTools and the page's source, print, save and export as PDF, and site settings
 - Bottom bar: settings, space switcher (with a "+" for new spaces), downloads with a progress ring
 - **Little Window** (⌥⌘N): one page in a small window, with "Open in" your space to move it, still running, into your main window
+- **Air Traffic Control** (Settings › Links): links from other apps go to a space or a Little Window by route (contains, starts with, is, site, pattern), everything else where you choose; Arc's routes come along when you import from Arc
 - The loading bar above the page fills as the page loads
 - **Search in Settings:** the field at the top of Settings' sidebar finds settings in every section by name, description or choice ("dark", "netflix", "french"), and shortcuts by their keys ("⌘T"); what it finds works right there, with the words marked
 - Compact mode (⌘S): the sidebar hides and floats back in when you reach the window edge

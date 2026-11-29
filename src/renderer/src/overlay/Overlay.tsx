@@ -378,6 +378,7 @@ export function Overlay(): React.JSX.Element | null {
             profileScope={snapshot.profileScope}
             systemAccess={snapshot.systemAccess}
             sync={snapshot.sync}
+            routeSpaces={snapshot.routeSpaces}
             initialSection={settingsSection}
             onClose={closeSettings}
           />

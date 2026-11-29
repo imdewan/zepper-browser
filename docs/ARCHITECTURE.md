@@ -44,6 +44,7 @@ The **main process owns all state**. Renderers never change it directly:
 | `sync.ts`, `sync-model.ts`               | Zepper Sync: the main window's spaces, pins and folders, sealed (`shared/sync-protocol.ts`) and sent through the sync server (`shared/sync-relay.ts`, `sync-server/`); see [SYNC.md](SYNC.md) |
 | `persist.ts`, `settings-store.ts`        | Atomic, debounced JSON files under the user data folder                                                                                                                                       |
 | `archive.ts`, `load-progress.ts`         | Archived Tabs (auto archive's, `archive.json`), and how far each page has loaded (its requests counted per session) for the bar above it                                                      |
+| `arc-routes.ts`                          | Reading Arc's Air Traffic Control routes for Settings › Links                                                                                                                                 |
 | `devtools-server.ts`                     | Development-only debug endpoint (see below)                                                                                                                                                   |
 
 ### Windows

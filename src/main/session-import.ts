@@ -1,6 +1,7 @@
 import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { parseArcRouting, type ArcRoutes } from './arc-routes'
 
 /**
  * Open tabs from other browsers, so moving to Zepper keeps what you had open:
@@ -236,7 +237,19 @@ export function parseArcSidebar(json: unknown): ImportedSession {
   return { groups, essentials }
 }
 
+/** Arc's spaces' names, by their ids (which its Air Traffic Control routes use). */
+export function arcSpaceNames(json: unknown): Map<string, string> {
+  const containers = objects((json as { sidebar?: { containers?: unknown } })?.sidebar?.containers)
+  const main = containers.find((c) => c.spaces && c.items)
+  return new Map(
+    objects(main?.spaces)
+      .filter((space) => typeof space.id === 'string')
+      .map((space) => [space.id as string, typeof space.title === 'string' && space.title ? space.title : 'Space'])
+  )
+}
+
 const ARC_SIDEBAR = (): string => join(homedir(), 'Library', 'Application Support', 'Arc', 'StorableSidebar.json')
+const ARC_ROUTING = (): string => join(homedir(), 'Library', 'Application Support', 'Arc', 'StorableLinkRouting.json')
 
 // ---- Firefox --------------------------------------------------------------------------
 
@@ -318,6 +331,22 @@ function readCopy(path: string): Buffer {
 
 /** Arc has a sidebar file to import tabs from. */
 export const hasArcSidebar = (): boolean => existsSync(ARC_SIDEBAR())
+
+/** Arc has Air Traffic Control routes to bring over. */
+export const hasArcRouting = (): boolean => process.platform === 'darwin' && existsSync(ARC_ROUTING())
+
+/** Arc's Air Traffic Control routes, with its spaces' names (routes name spaces by id); null when there are none. */
+export function readArcRouting(): { routing: ArcRoutes; spaceNames: Map<string, string> } | null {
+  if (!hasArcRouting()) return null
+  const routing = parseArcRouting(JSON.parse(readCopy(ARC_ROUTING()).toString('utf8')))
+  let spaceNames = new Map<string, string>()
+  try {
+    if (hasArcSidebar()) spaceNames = arcSpaceNames(JSON.parse(readCopy(ARC_SIDEBAR()).toString('utf8')))
+  } catch {
+    // Routes to spaces can't be placed without it; the rest still come.
+  }
+  return { routing, spaceNames }
+}
 
 /**
  * Open tabs from a browser. `profileDir` is the profile folder (Chromium, Firefox); Arc's spaces

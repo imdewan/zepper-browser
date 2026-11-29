@@ -8,6 +8,7 @@ import {
   Layers,
   Music,
   Palette,
+  PlaneTakeoff,
   Puzzle,
   RefreshCw,
   Search,
@@ -43,6 +44,7 @@ import { zepper } from '../bridge'
 import { IconBack, IconChevronRight, IconClose, IconSearch } from '../icons'
 import { SHOW_IN_FOLDER, YOUR_COMPUTER, cx, isLinux, isMac, listNames } from '../util'
 import { ExtensionsSettings } from './ExtensionsSettings'
+import { LinkSettings } from './LinkSettings'
 import { PasswordsSettings } from './PasswordsSettings'
 import { SyncSettings } from './SyncSettings'
 import { ShortcutsSettings } from './ShortcutsSettings'
@@ -98,6 +100,7 @@ type Section =
   | 'tabs'
   | 'media'
   | 'search'
+  | 'links'
   | 'downloads'
   | 'gestures'
   | 'privacy'
@@ -115,6 +118,7 @@ const SECTIONS: { id: Section; label: string; title?: string; Icon: LucideIcon; 
   { id: 'tabs', label: 'Tabs', Icon: Layers, color: '#ff9f0a' },
   { id: 'media', label: 'Media', Icon: Music, color: '#ff375f' },
   { id: 'search', label: 'Search', Icon: Search, color: '#0a84ff' },
+  { id: 'links', label: 'Links', title: 'Air Traffic Control', Icon: PlaneTakeoff, color: '#64d2ff' },
   { id: 'downloads', label: 'Downloads', Icon: ArrowDownToLine, color: '#30b0c7' },
   { id: 'gestures', label: 'Spaces & Gestures', Icon: Hand, color: '#bf5af2' },
   { id: 'privacy', label: 'Privacy', Icon: ShieldCheck, color: '#34c759' },
@@ -146,6 +150,8 @@ interface SettingsPanelProps {
   profileScope: string[] | null
   systemAccess: SystemAccess
   sync: SyncSnapshot
+  /** Your spaces (the main window's), for Air Traffic Control's routes. */
+  routeSpaces: { id: string; name: string; icon: string }[]
   /** The section to open on (e.g. "passwords" from the passwords popup). */
   initialSection?: string
   onClose: () => void
@@ -180,6 +186,7 @@ export function SettingsPanel({
   profileScope,
   systemAccess,
   sync,
+  routeSpaces,
   initialSection,
   onClose
 }: SettingsPanelProps): React.JSX.Element {
@@ -633,6 +640,10 @@ export function SettingsPanel({
           </>
         )
 
+      case 'links':
+        return (
+          <LinkSettings settings={settings} spaces={routeSpaces} defaultBrowser={defaultBrowser} littleShortcut={keys('newLittleWindow')} />
+        )
       case 'sync':
         return <SyncSettings sync={sync} />
 
