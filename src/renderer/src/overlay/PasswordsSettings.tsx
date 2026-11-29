@@ -5,6 +5,7 @@ import { zepper } from '../bridge'
 import { IconClose, IconCopy, IconKey, IconPasskey, IconPlus, IconSearch } from '../icons'
 import { cx, isMac, listNames } from '../util'
 import { SiteListLink } from './SiteListPage'
+import { Row, useSettingsSearch } from './SettingsSearch'
 import { Toggle } from './Toggle'
 
 /**
@@ -32,7 +33,11 @@ export function PasswordsSettings({
   }
   // Another space's passwords when the space you're in changes.
   const scopeKey = scope?.join('\n') ?? ''
-  useEffect(refresh, [scopeKey])
+  // Among search results, only this section's settings: not the passwords themselves.
+  const { searching } = useSettingsSearch()
+  useEffect(() => {
+    if (!searching) refresh()
+  }, [scopeKey, searching])
   const set = (patch: Partial<Settings>): void => zepper.send({ type: 'settings.update', patch })
 
   const needle = query.trim().toLowerCase()
@@ -47,132 +52,134 @@ export function PasswordsSettings({
 
   return (
     <>
-      <div className="settings-row">
-        <div className="settings-row-text">
-          <div className="settings-row-label">Offer to save and fill passwords</div>
-          <div className="settings-row-hint">
-            {isMac
-              ? 'Kept on this Mac, encrypted with a key in your Keychain. Showing or exporting them asks for Touch ID or your Mac’s password.'
-              : 'Kept on this computer, encrypted with a key in your keyring.'}
+      <Row
+        label="Offer to save and fill passwords"
+        hint={
+          isMac
+            ? 'Kept on this Mac, encrypted with a key in your Keychain. Showing or exporting them asks for Touch ID or your Mac’s password.'
+            : 'Kept on this computer, encrypted with a key in your keyring.'
+        }
+        keywords="autofill logins passkeys import export"
+      >
+        <Toggle checked={settings.passwords} onChange={(passwords) => set({ passwords })} />
+      </Row>
+
+      {!searching && (
+        <>
+          {scope && (
+            <p className="pw-scope">
+              Passwords and passkeys saved in <strong>{listNames(scope)}</strong>. Each space with its own sign-ins keeps its own.
+            </p>
+          )}
+
+          <div className="pw-toolbar">
+            <label className="pw-search">
+              <IconSearch size={13} />
+              <input value={query} placeholder="Search passwords" spellCheck={false} onChange={(e) => setQuery(e.target.value)} />
+            </label>
+            <button className="panel-button" title="Add a password" onClick={() => setAdding(true)}>
+              <IconPlus size={13} />
+            </button>
+            <button className="panel-button" onClick={() => setImporting((v) => !v)}>
+              Import…
+            </button>
+            <button className="panel-button" disabled={!data?.logins.length} onClick={() => void exportAll()}>
+              Export…
+            </button>
           </div>
-        </div>
-        <div className="settings-row-control">
-          <Toggle checked={settings.passwords} onChange={(passwords) => set({ passwords })} />
-        </div>
-      </div>
 
-      {scope && (
-        <p className="pw-scope">
-          Passwords and passkeys saved in <strong>{listNames(scope)}</strong>. Each space with its own sign-ins keeps its own.
-        </p>
-      )}
+          {notice && (
+            <div className="pw-notice">
+              <span>{notice}</span>
+              <button title="Dismiss" onClick={() => setNotice(null)}>
+                <IconClose size={10} />
+              </button>
+            </div>
+          )}
 
-      <div className="pw-toolbar">
-        <label className="pw-search">
-          <IconSearch size={13} />
-          <input value={query} placeholder="Search passwords" spellCheck={false} onChange={(e) => setQuery(e.target.value)} />
-        </label>
-        <button className="panel-button" title="Add a password" onClick={() => setAdding(true)}>
-          <IconPlus size={13} />
-        </button>
-        <button className="panel-button" onClick={() => setImporting((v) => !v)}>
-          Import…
-        </button>
-        <button className="panel-button" disabled={!data?.logins.length} onClick={() => void exportAll()}>
-          Export…
-        </button>
-      </div>
+          {importing && (
+            <ImportPanel
+              onDone={(text) => {
+                setNotice(text)
+                setImporting(false)
+                refresh()
+              }}
+              onClose={() => setImporting(false)}
+            />
+          )}
 
-      {notice && (
-        <div className="pw-notice">
-          <span>{notice}</span>
-          <button title="Dismiss" onClick={() => setNotice(null)}>
-            <IconClose size={10} />
-          </button>
-        </div>
-      )}
-
-      {importing && (
-        <ImportPanel
-          onDone={(text) => {
-            setNotice(text)
-            setImporting(false)
-            refresh()
-          }}
-          onClose={() => setImporting(false)}
-        />
-      )}
-
-      {adding && (
-        <LoginEditor
-          onClose={() => setAdding(false)}
-          onSaved={() => {
-            setAdding(false)
-            refresh()
-          }}
-        />
-      )}
-
-      <div className="pw-list">
-        {data?.unavailable && (
-          <p className="pw-empty">
-            {isMac
-              ? 'Zepper can’t open your saved passwords right now: macOS didn’t give it its key in your Keychain. They’re still saved. Quit and reopen Zepper, and choose Allow when macOS asks.'
-              : 'Zepper can’t open your saved passwords right now: your keyring didn’t give it its key (is it unlocked?). They’re still saved. Quit and reopen Zepper.'}
-          </p>
-        )}
-        {data !== null && !data.unavailable && data.logins.length === 0 && !adding && (
-          <p className="pw-empty">
-            No saved passwords yet. Zepper offers to save them when you sign in, or import them from another browser.
-          </p>
-        )}
-        {data !== null && data.logins.length > 0 && logins.length === 0 && <p className="pw-empty">No passwords match.</p>}
-        {logins.map((login) =>
-          open === login.id ? (
+          {adding && (
             <LoginEditor
-              key={login.id}
-              login={login}
-              onClose={() => setOpen(null)}
+              onClose={() => setAdding(false)}
               onSaved={() => {
-                setOpen(null)
+                setAdding(false)
                 refresh()
               }}
             />
-          ) : (
-            <button key={login.id} className="pw-row" onClick={() => setOpen(login.id)}>
-              <SiteAvatar host={login.host} />
-              <span className="pw-row-text">
-                <span className="pw-host">{login.host.replace(/^www\./, '')}</span>
-                <span className="pw-user">{login.username || 'No user name'}</span>
-              </span>
-            </button>
-          )
-        )}
-      </div>
+          )}
 
-      {passkeys.length > 0 && (
-        <>
-          <h3 className="pw-heading">Passkeys</h3>
           <div className="pw-list">
-            {passkeys.map((passkey) => (
-              <div key={passkey.id} className="pw-row static">
-                <span className="pw-avatar passkey">
-                  <IconPasskey size={14} />
-                </span>
-                <span className="pw-row-text">
-                  <span className="pw-host">{passkey.rpId}</span>
-                  <span className="pw-user">
-                    {passkey.userName || passkey.displayName || 'Passkey'} · created {new Date(passkey.created).toLocaleDateString()}
-                  </span>
-                </span>
-                <ConfirmButton
-                  label="Delete"
-                  confirm="Delete passkey?"
-                  onConfirm={() => void zepper.vault({ type: 'deletePasskey', id: passkey.id }).then(refresh)}
+            {data?.unavailable && (
+              <p className="pw-empty">
+                {isMac
+                  ? 'Zepper can’t open your saved passwords right now: macOS didn’t give it its key in your Keychain. They’re still saved. Quit and reopen Zepper, and choose Allow when macOS asks.'
+                  : 'Zepper can’t open your saved passwords right now: your keyring didn’t give it its key (is it unlocked?). They’re still saved. Quit and reopen Zepper.'}
+              </p>
+            )}
+            {data !== null && !data.unavailable && data.logins.length === 0 && !adding && (
+              <p className="pw-empty">
+                No saved passwords yet. Zepper offers to save them when you sign in, or import them from another browser.
+              </p>
+            )}
+            {data !== null && data.logins.length > 0 && logins.length === 0 && <p className="pw-empty">No passwords match.</p>}
+            {logins.map((login) =>
+              open === login.id ? (
+                <LoginEditor
+                  key={login.id}
+                  login={login}
+                  onClose={() => setOpen(null)}
+                  onSaved={() => {
+                    setOpen(null)
+                    refresh()
+                  }}
                 />
-              </div>
-            ))}
+              ) : (
+                <button key={login.id} className="pw-row" onClick={() => setOpen(login.id)}>
+                  <SiteAvatar host={login.host} />
+                  <span className="pw-row-text">
+                    <span className="pw-host">{login.host.replace(/^www\./, '')}</span>
+                    <span className="pw-user">{login.username || 'No user name'}</span>
+                  </span>
+                </button>
+              )
+            )}
           </div>
+
+          {passkeys.length > 0 && (
+            <>
+              <h3 className="pw-heading">Passkeys</h3>
+              <div className="pw-list">
+                {passkeys.map((passkey) => (
+                  <div key={passkey.id} className="pw-row static">
+                    <span className="pw-avatar passkey">
+                      <IconPasskey size={14} />
+                    </span>
+                    <span className="pw-row-text">
+                      <span className="pw-host">{passkey.rpId}</span>
+                      <span className="pw-user">
+                        {passkey.userName || passkey.displayName || 'Passkey'} · created {new Date(passkey.created).toLocaleDateString()}
+                      </span>
+                    </span>
+                    <ConfirmButton
+                      label="Delete"
+                      confirm="Delete passkey?"
+                      onConfirm={() => void zepper.vault({ type: 'deletePasskey', id: passkey.id }).then(refresh)}
+                    />
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
         </>
       )}
 

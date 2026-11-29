@@ -830,6 +830,44 @@
   box-shadow: var(--selected-shadow);
 }
 
+/* While searching, a section the search found nothing in: its name greyed, its icon grey (still solid). */
+.settings-nav-item.unfound {
+  color: var(--text-3);
+}
+
+.settings-nav-item.unfound .settings-nav-icon {
+  filter: grayscale(1);
+}
+
+/* Settings' search, at the top of the sidebar, as in System Settings. */
+.settings-search {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  margin: 0 0 10px;
+  padding: 0 9px;
+  border-radius: 8px;
+  background: var(--element);
+  color: var(--text-3);
+}
+
+.settings-search:focus-within {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent), transparent 50%);
+}
+
+.settings-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+
 .settings-nav-icon {
   flex: none;
   display: grid;
@@ -972,6 +1010,49 @@
   color: var(--text);
   font: inherit;
   outline: none;
+}
+
+/* Search results: each section's rows the search found, under the section's name (which opens it). */
+.settings-result + .settings-result {
+  margin-top: 22px;
+}
+
+.settings-result-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 2px 0 2px -4px;
+  padding: 4px 6px 4px 4px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.settings-result-title:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.settings-result-title .settings-nav-icon {
+  width: 18px;
+  height: 18px;
+}
+
+.settings-result-title > svg:last-child {
+  color: var(--text-3);
+}
+
+.settings-results-empty {
+  margin: 48px 0 0;
+  text-align: center;
+  font-size: 13px;
+  color: var(--text-3);
+}
+
+/* The words a search found. */
+::highlight(settings-search) {
+  background-color: rgba(255, 204, 0, 0.42);
 }
 
 /* Rows whose control sits under the label (text fields, lists). */

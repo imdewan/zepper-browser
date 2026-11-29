@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   ArrowDownToLine,
   CodeXml,
@@ -40,7 +40,7 @@ import type {
   WidevineStatus
 } from '@shared/types'
 import { zepper } from '../bridge'
-import { IconBack, IconClose } from '../icons'
+import { IconBack, IconChevronRight, IconClose, IconSearch } from '../icons'
 import { SHOW_IN_FOLDER, YOUR_COMPUTER, cx, isLinux, isMac, listNames } from '../util'
 import { ExtensionsSettings } from './ExtensionsSettings'
 import { PasswordsSettings } from './PasswordsSettings'
@@ -48,6 +48,7 @@ import { SyncSettings } from './SyncSettings'
 import { ShortcutsSettings } from './ShortcutsSettings'
 import { acceleratorFor, acceleratorLabel } from '@shared/shortcuts'
 import { SiteListLink, SiteListPage, type SiteListItem } from './SiteListPage'
+import { Row, SearchScope, searchWords, useSearchHighlight, useSettingsSearch } from './SettingsSearch'
 import { Toggle } from './Toggle'
 
 /** What each Memory Saver mode does (Chrome's and Brave's timings). */
@@ -189,6 +190,14 @@ export function SettingsPanel({
   const [scrolled, setScrolled] = useState(false)
   // A list's own page within its section (site permissions…), with a way back.
   const [page, setPage] = useState<SubPage | null>(null)
+  // A search: every section's rows it finds, on one page, in place of the section's.
+  const [query, setQuery] = useState('')
+  const searching = searchWords(query).length > 0
+  const results = useRef<HTMLDivElement>(null)
+  /** The sections the search finds rows in, by id, space-separated (so finding the same ones again changes nothing). */
+  const [found, setFound] = useState('')
+  const foundIn = new Set(found ? found.split(' ') : [])
+  const sections = SECTIONS.filter((s) => s.id !== 'sync' || sync.status.kind !== 'unavailable')
   const set = (patch: Partial<Settings>): void => zepper.send({ type: 'settings.update', patch })
   /** A command's shortcut as you've set it (Settings › Shortcuts), for the hints that mention it. */
   const keys = (id: string): string => {
@@ -198,22 +207,637 @@ export function SettingsPanel({
   const show = (next: Section, nextPage: SubPage | null = null): void => {
     setSection(next)
     setPage(nextPage)
+    setQuery('')
     body.current?.scrollTo({ top: 0 })
     setScrolled(false)
   }
   const open = (next: Section): void => show(next)
   const openPage = (next: SubPage): void => show(SUB_PAGES[next].section, next)
 
+  /** A section's rows: on its own page, or among the search results. */
+  const rows = (id: Section): React.ReactNode => {
+    switch (id) {
+      case 'general':
+        return (
+          <>
+            <Row
+              label="Default browser"
+              hint={
+                defaultBrowser
+                  ? 'Links you open in other apps open in Zepper.'
+                  : 'Open links from other apps (Mail, Slack, Notes…) in Zepper.'
+              }
+            >
+              {defaultBrowser ? (
+                <span className="settings-status">Zepper is your default browser</span>
+              ) : (
+                <button className="panel-button" onClick={() => zepper.send({ type: 'app.makeDefaultBrowser' })}>
+                  Make Default
+                </button>
+              )}
+            </Row>
+            {isMac && (
+              <>
+                <Row
+                  label="Apple Intelligence features"
+                  keywords="ai summary summarise questions"
+                  hint={
+                    settings.aiFeatures && !intelligence.ai && !intelligence.translation
+                      ? (intelligence.reason ?? 'Not available on this Mac.')
+                      : 'Page summaries and questions, translation, history search by meaning and Tidy Tabs. Everything runs on your Mac.'
+                  }
+                >
+                  <Toggle checked={settings.aiFeatures} onChange={(aiFeatures) => set({ aiFeatures })} />
+                </Row>
+                <Row
+                  label="Offer to translate pages"
+                  keywords="translation language"
+                  hint="When a page isn’t in your language, a translate button appears in the address bar. Translation runs on your Mac."
+                >
+                  <Toggle
+                    checked={settings.aiFeatures && settings.offerTranslation}
+                    disabled={!settings.aiFeatures}
+                    onChange={(offerTranslation) => set({ offerTranslation })}
+                  />
+                </Row>
+                <Row label="Translate into" keywords="translation language" hint="Your Mac’s language, or another one.">
+                  <select value={settings.translateTo} onChange={(e) => set({ translateTo: e.target.value })}>
+                    <option value="">My Mac’s language</option>
+                    {TRANSLATION_LANGUAGES.map((code) => (
+                      <option key={code} value={code}>
+                        {new Intl.DisplayNames([navigator.language], { type: 'language' }).of(code)}
+                      </option>
+                    ))}
+                  </select>
+                </Row>
+              </>
+            )}
+            <Row
+              label="New windows open"
+              keywords="window"
+              hint={`${keys('newWindow')}. With your spaces: every space, with its sign-ins and Essentials, starting on the one you're in (pinned and open tabs stay in your main window).`}
+            >
+              <Segmented
+                value={settings.newWindowSpace}
+                options={[
+                  ['current', 'With your spaces'],
+                  ['empty', 'Empty']
+                ]}
+                onChange={(newWindowSpace) => set({ newWindowSpace })}
+              />
+            </Row>
+            <UpdatesRow update={update} />
+            <Row
+              label="Download updates automatically"
+              hint="Zepper looks for a new version every few hours and gets it ready; an Update button then appears in the sidebar."
+            >
+              <Toggle checked={settings.autoUpdate} disabled={update.state === 'off'} onChange={(autoUpdate) => set({ autoUpdate })} />
+            </Row>
+            <Row
+              label="Import from another browser"
+              keywords="migrate switch"
+              hint="Open tabs (Arc’s spaces too), history and passwords from Chrome, Arc, Brave, Edge, Firefox, Safari and others."
+            >
+              <button className="panel-button" onClick={() => zepper.send({ type: 'ui.openOnboarding', step: 'import' })}>
+                Import…
+              </button>
+            </Row>
+            <Row
+              label="Welcome and setup"
+              keywords="onboarding tour"
+              hint="Import from other browsers, pick a look and see what Zepper can do."
+            >
+              <button className="panel-button" onClick={() => zepper.send({ type: 'ui.openOnboarding' })}>
+                Show Again
+              </button>
+            </Row>
+          </>
+        )
+
+      case 'appearance':
+        return (
+          <>
+            <Row label="Theme" keywords="dark mode light mode appearance colour scheme" hint="Websites follow this too.">
+              <Segmented
+                value={settings.colorScheme}
+                options={[
+                  ['system', 'Auto'],
+                  ['light', 'Light'],
+                  ['dark', 'Dark']
+                ]}
+                onChange={(colorScheme) => set({ colorScheme })}
+              />
+            </Row>
+            {isMac && (
+              <Row
+                label="App icon"
+                keywords="dock"
+                hint="Auto follows your Mac’s icon style (System Settings › Appearance), like your other apps."
+              >
+                <Segmented
+                  value={settings.appIcon}
+                  options={[
+                    ['auto', 'Auto'],
+                    ['light', 'Light'],
+                    ['dark', 'Dark']
+                  ]}
+                  onChange={(appIcon) => set({ appIcon })}
+                />
+              </Row>
+            )}
+            {isLinux && (
+              <Row
+                label="Use the system title bar"
+                keywords="window frame decorations"
+                hint="Your desktop’s own title bar and borders around the window, with its corners. Off: Zepper’s window buttons sit in the sidebar instead, and pages get more room. For windows you open next."
+              >
+                <Toggle checked={settings.systemTitleBar} onChange={(systemTitleBar) => set({ systemTitleBar })} />
+              </Row>
+            )}
+            <Row label="Sidebar position">
+              <Segmented
+                value={settings.sidebarPosition}
+                options={[
+                  ['left', 'Left'],
+                  ['right', 'Right']
+                ]}
+                onChange={(sidebarPosition) => set({ sidebarPosition })}
+              />
+            </Row>
+            <Row label="Tab density" keywords="size spacing">
+              <Segmented
+                value={settings.density}
+                options={[
+                  ['comfortable', 'Comfortable'],
+                  ['compact', 'Compact']
+                ]}
+                onChange={(density) => set({ density })}
+              />
+            </Row>
+            {/* Linux has no system material to see through (the window is solid there). */}
+            {!isLinux && (
+              <Row
+                label="Transparency"
+                keywords="translucent see through opacity vibrancy"
+                hint={settings.transparency === 0 ? 'Solid window' : `${Math.round(settings.transparency * 100)}% see-through`}
+              >
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={settings.transparency}
+                  onChange={(e) => set({ transparency: Number(e.target.value) })}
+                />
+              </Row>
+            )}
+            <Row label="Content gap" keywords="padding margin spacing border" hint={`${settings.contentGap}px around the page`}>
+              <input
+                type="range"
+                min={0}
+                max={16}
+                step={1}
+                value={settings.contentGap}
+                onChange={(e) => set({ contentGap: Number(e.target.value) })}
+              />
+            </Row>
+            <Row label="Corner radius" keywords="rounded corners" hint={`${settings.cornerRadius}px`}>
+              <input
+                type="range"
+                min={0}
+                max={18}
+                step={1}
+                value={settings.cornerRadius}
+                onChange={(e) => set({ cornerRadius: Number(e.target.value) })}
+              />
+            </Row>
+            <Row label="Essentials glow" keywords="favorites colour" hint="Tint the active Essential with its icon’s colour.">
+              <Toggle checked={settings.essentialsGlow} onChange={(essentialsGlow) => set({ essentialsGlow })} />
+            </Row>
+            <Row label="Reduce motion" keywords="animations accessibility" hint="Turn off animations.">
+              <Toggle checked={settings.reduceMotion} onChange={(reduceMotion) => set({ reduceMotion })} />
+            </Row>
+          </>
+        )
+
+      case 'tabs':
+        return (
+          <>
+            <Row label="New tabs open at" keywords="position order">
+              <Segmented
+                value={settings.newTabPosition}
+                options={[
+                  ['top', 'Top'],
+                  ['bottom', 'Bottom']
+                ]}
+                onChange={(newTabPosition) => set({ newTabPosition })}
+              />
+            </Row>
+            <Row label="Quick View" keywords="preview peek links" hint={QUICK_VIEW_HINTS[settings.quickView]}>
+              <Segmented
+                value={settings.quickView}
+                options={[
+                  ['click', 'Click'],
+                  ['modifier', `${QUICK_VIEW_KEY}-click`],
+                  ['off', 'Off']
+                ]}
+                onChange={(quickView) => set({ quickView })}
+              />
+            </Row>
+            <Row
+              label="Memory Saver"
+              keywords="unload sleeping tabs performance ram"
+              hint={`Tabs you haven’t looked at for a while give back their memory and reload when you open them. Time ${YOUR_COMPUTER} is asleep or locked doesn’t count. Tabs you keep coming back to, pinned tabs, and tabs playing sound, in a call or with something typed stay.`}
+            >
+              <Toggle checked={settings.memorySaver} onChange={(memorySaver) => set({ memorySaver })} />
+            </Row>
+            <Row label="How soon" keywords="memory saver unload" hint={MEMORY_SAVER_HINTS[settings.memorySaverMode]}>
+              <Segmented
+                value={settings.memorySaverMode}
+                options={[
+                  ['moderate', 'Moderate'],
+                  ['balanced', 'Balanced'],
+                  ['maximum', 'Maximum']
+                ]}
+                onChange={(memorySaverMode) => set({ memorySaverMode })}
+              />
+            </Row>
+            <Row
+              label="Closing a pinned tab"
+              keywords="pins essentials"
+              hint={`What ${keys('closeTab')} does on pinned tabs and Essentials.`}
+            >
+              <select
+                value={settings.pinnedCloseBehavior}
+                onChange={(e) => set({ pinnedCloseBehavior: e.target.value as PinnedCloseBehavior })}
+              >
+                {Object.entries(PINNED_CLOSE_LABELS).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </Row>
+            <Row
+              label="Reopen tabs from last time"
+              keywords="restore session startup launch"
+              hint="Your open tabs come back when Zepper starts. Pinned tabs always do."
+            >
+              <Toggle checked={settings.restoreTabs} onChange={(restoreTabs) => set({ restoreTabs })} />
+            </Row>
+            <Row
+              label="Keep Essentials"
+              keywords="favorites pins"
+              hint="Essentials stay between launches. Turn off to start each launch with none."
+            >
+              <Toggle checked={settings.keepEssentials} onChange={(keepEssentials) => set({ keepEssentials })} />
+            </Row>
+            <Row
+              label="Suggest closing tabs you haven’t opened in"
+              keywords="stale old unused tabs archive"
+              hint="A card above your tabs offers to close them or put them in a folder."
+            >
+              <select value={settings.staleTabDays} onChange={(e) => set({ staleTabDays: Number(e.target.value) })}>
+                <option value={1}>A day</option>
+                <option value={3}>3 days</option>
+                <option value={7}>A week</option>
+                <option value={14}>Two weeks</option>
+                <option value={0}>Never</option>
+              </select>
+            </Row>
+            <Row label="After closing a tab, go to the most recently used tab" hint="Otherwise the tab next to it.">
+              <Toggle checked={settings.closeSelectsRecent} onChange={(closeSelectsRecent) => set({ closeSelectsRecent })} />
+            </Row>
+            <Row
+              label="Tidy button"
+              keywords="group organise organize folders"
+              hint={
+                tidy.kind === 'ai'
+                  ? 'Groups related tabs into folders with Apple Intelligence, on this Mac.'
+                  : `Groups tabs from the same site into folders. ${tidy.reason}`.trim()
+              }
+            >
+              <Toggle checked={settings.showTidy} onChange={(showTidy) => set({ showTidy })} />
+            </Row>
+          </>
+        )
+
+      case 'media':
+        return (
+          <>
+            <Row
+              label="Now playing in the sidebar"
+              keywords="music media controls"
+              hint="Controls for media playing in a tab you’re not looking at."
+            >
+              <Toggle checked={settings.showMediaCard} onChange={(showMediaCard) => set({ showMediaCard })} />
+            </Row>
+            <Row
+              label="When another tab starts playing"
+              keywords="music media audio pause"
+              hint="What to do with media that’s already playing elsewhere."
+            >
+              <Segmented
+                value={settings.otherMedia}
+                options={[
+                  ['nothing', 'Keep playing'],
+                  ['offer', 'Offer to pause'],
+                  ['pause', 'Pause others']
+                ]}
+                onChange={(otherMedia) => set({ otherMedia })}
+              />
+            </Row>
+            <Row
+              label="Picture-in-picture when you leave a video"
+              keywords="pip floating mini player"
+              hint="A playing video floats in a mini player until you come back."
+            >
+              <Toggle checked={settings.autoPictureInPicture} onChange={(autoPictureInPicture) => set({ autoPictureInPicture })} />
+            </Row>
+            <Row label="Play protected content (Google Widevine)" keywords="drm netflix spotify video" hint={widevineHint(widevine)}>
+              {settings.widevine && widevine.state === 'restart' && (
+                <button className="settings-inline-button" onClick={() => zepper.send({ type: 'app.relaunch' })}>
+                  Restart now
+                </button>
+              )}
+              <Toggle checked={settings.widevine && widevine.state !== 'unavailable'} onChange={(on) => set({ widevine: on })} />
+            </Row>
+            {!settings.widevine && (
+              <Row label="Ask when a site needs it" hint="Offer to turn Widevine on when a page asks for it.">
+                <Toggle checked={settings.widevinePrompt} onChange={(widevinePrompt) => set({ widevinePrompt })} />
+              </Row>
+            )}
+            <Row
+              label="Picture-in-picture size"
+              keywords="pip mini player"
+              hint="Relative to your screen. Resize the player to fine-tune it."
+            >
+              <Segmented
+                value={settings.pipSize}
+                options={[
+                  ['small', 'Small'],
+                  ['medium', 'Medium'],
+                  ['large', 'Large']
+                ]}
+                onChange={(pipSize) => set({ pipSize })}
+              />
+            </Row>
+          </>
+        )
+
+      case 'search':
+        return (
+          <>
+            <Row label="Search engine" keywords="default">
+              <select value={settings.searchEngine} onChange={(e) => set({ searchEngine: e.target.value as SearchEngineId })}>
+                {Object.entries(SEARCH_ENGINES).map(([id, engine]) => (
+                  <option key={id} value={id}>
+                    {engine.name}
+                  </option>
+                ))}
+              </select>
+            </Row>
+            <Row label="Search suggestions" keywords="autocomplete" hint="Ask the search engine for suggestions while you type.">
+              <Toggle checked={settings.searchSuggestions} onChange={(searchSuggestions) => set({ searchSuggestions })} />
+            </Row>
+            <Row
+              label="DuckDuckGo bangs"
+              keywords="shortcuts"
+              hint="Type !yt cats or !gh zepper to go straight to the site's search, without a detour."
+            >
+              <Toggle checked={settings.bangs} onChange={(bangs) => set({ bangs })} />
+            </Row>
+            <Row label="Recently visited sites" keywords="command bar history" hint="An empty command bar lists sites you visited lately.">
+              <Toggle checked={settings.paletteRecents} onChange={(paletteRecents) => set({ paletteRecents })} />
+            </Row>
+          </>
+        )
+
+      case 'sync':
+        return <SyncSettings sync={sync} />
+
+      case 'downloads':
+        return (
+          <>
+            <Row label="Save downloads to" keywords="folder location" hint={settings.downloadPath || 'Downloads folder'}>
+              <button className="panel-button" onClick={() => zepper.send({ type: 'settings.chooseDownloadFolder' })}>
+                Change…
+              </button>
+              {settings.downloadPath && (
+                <button className="panel-button" onClick={() => set({ downloadPath: '' })}>
+                  Reset
+                </button>
+              )}
+            </Row>
+            <Row label="Ask where to save each file" keywords="save as location">
+              <Toggle checked={settings.downloadAsk} onChange={(downloadAsk) => set({ downloadAsk })} />
+            </Row>
+            <Row label="Your downloads" hint={`Progress, finished files and ${SHOW_IN_FOLDER}. ${keys('downloads')}`}>
+              <button className="panel-button" onClick={() => zepper.send({ type: 'ui.downloads' })}>
+                Show Downloads
+              </button>
+            </Row>
+          </>
+        )
+
+      case 'gestures':
+        return (
+          <>
+            <Row label="Swipe between spaces" keywords="trackpad gesture" hint="Two-finger swipe on the sidebar.">
+              <Toggle checked={settings.swipeBetweenSpaces} onChange={(swipeBetweenSpaces) => set({ swipeBetweenSpaces })} />
+            </Row>
+            <Row label="Swipe to go back and forward" keywords="trackpad gesture navigation" hint="Two-finger swipe on a page.">
+              <Toggle checked={settings.swipeToNavigate} onChange={(swipeToNavigate) => set({ swipeToNavigate })} />
+            </Row>
+            <Row
+              label="Shift-right-click for Zepper’s menu"
+              keywords="context menu"
+              hint="On sites with their own right-click menu, hold Shift to get Zepper’s instead. Applies as pages load."
+            >
+              <Toggle checked={settings.shiftRightClick} onChange={(shiftRightClick) => set({ shiftRightClick })} />
+            </Row>
+            <Row label="Wrap around spaces" keywords="cycle loop" hint="Next space after the last one is the first.">
+              <Toggle checked={settings.wrapSpaces} onChange={(wrapSpaces) => set({ wrapSpaces })} />
+            </Row>
+            <Row label="Reveal sidebar on hover in compact mode" keywords="hide autohide">
+              <Toggle checked={settings.compactRevealOnHover} onChange={(compactRevealOnHover) => set({ compactRevealOnHover })} />
+            </Row>
+          </>
+        )
+
+      case 'privacy':
+        return (
+          <>
+            <Row
+              label="Block ads and trackers"
+              keywords="ad blocker adblock content blocker youtube"
+              hint="The lists Brave uses, built in: uBlock Origin’s, EasyList’s and Brave’s own. Turn protections off for one site from the lock icon."
+            >
+              <Toggle checked={settings.adblock} onChange={(adblock) => set({ adblock })} />
+            </Row>
+            <SiteListLink
+              label="Sites with protections off"
+              hint="Sites you turned protections off for, from the lock icon. Turn them back on here."
+              count={protectionsOff(settings).length}
+              onOpen={() => openPage('protectionsOff')}
+            />
+            <Row
+              label="Hide cookie banners"
+              keywords="consent notices gdpr"
+              hint="Hides cookie consent pop-ups, with Brave’s cookie notice blocker."
+            >
+              <Toggle checked={settings.hideCookieBanners} onChange={(hideCookieBanners) => set({ hideCookieBanners })} />
+            </Row>
+            <Row
+              label="Block fingerprinting"
+              keywords="tracking"
+              hint="Adds tiny per-site noise to canvas, WebGL and audio readouts and hides local network addresses, so sites can’t recognise you."
+            >
+              <Toggle checked={settings.blockFingerprinting} onChange={(blockFingerprinting) => set({ blockFingerprinting })} />
+            </Row>
+            <Row
+              label="Block cross-site cookies"
+              keywords="third party tracking"
+              hint="Embedded content from other sites can’t set or read cookies, so it can’t follow you around. Sign-in frames still work."
+            >
+              <Toggle checked={settings.blockCrossSiteCookies} onChange={(blockCrossSiteCookies) => set({ blockCrossSiteCookies })} />
+            </Row>
+            <Row
+              label="Upgrade connections to HTTPS"
+              keywords="secure ssl http"
+              hint="Loads sites over HTTPS when they support it, and falls back when they don’t."
+            >
+              <Toggle checked={settings.httpsUpgrade} onChange={(httpsUpgrade) => set({ httpsUpgrade })} />
+            </Row>
+            <Row
+              label="Remove trackers from links"
+              keywords="clean urls utm tracking"
+              hint="Strips click identifiers like fbclid and gclid, and opens Google AMP pages on the real site."
+            >
+              <Toggle checked={settings.cleanLinks} onChange={(cleanLinks) => set({ cleanLinks })} />
+            </Row>
+            <Row
+              label="Secure DNS"
+              keywords="doh dns over https"
+              hint="Encrypts site lookups, so your network can’t see or change where you go. Automatic uses your DNS provider’s encryption when it offers it."
+            >
+              <select value={settings.secureDns} onChange={(e) => set({ secureDns: e.target.value as SecureDns })}>
+                <option value="automatic">Automatic</option>
+                <option value="cloudflare">Cloudflare</option>
+                <option value="quad9">Quad9</option>
+                <option value="google">Google</option>
+                <option value="off">Off</option>
+              </select>
+            </Row>
+            <Row
+              label="Block pop-up floods"
+              keywords="popups windows"
+              hint="Windows you open are never blocked, and sites can open a couple on their own; one that keeps opening them is stopped. Change it for a site from its lock icon."
+            >
+              <Toggle checked={settings.blockPopups} onChange={(blockPopups) => set({ blockPopups })} />
+            </Row>
+            <SiteListLink
+              label="Site permissions"
+              hint={`What you’ve allowed or blocked for each site${profileScope ? ` in ${listNames(profileScope)}` : ''} (camera, microphone, location, notifications, pop-ups).`}
+              count={sitePermissions.length}
+              onOpen={() => openPage('sitePermissions')}
+            />
+            {isMac && <SystemAccessRows access={systemAccess} />}
+            <Row label="Ask sites not to sell or share my data" keywords="gpc do not track" hint="Sends Global Privacy Control.">
+              <Toggle checked={settings.globalPrivacyControl} onChange={(globalPrivacyControl) => set({ globalPrivacyControl })} />
+            </Row>
+            <Row label="Clear history when Zepper quits" keywords="delete" hint="Every space’s. Your tabs, spaces and sign-ins stay.">
+              <Toggle checked={settings.clearHistoryOnQuit} onChange={(clearHistoryOnQuit) => set({ clearHistoryOnQuit })} />
+            </Row>
+            <ClearBrowsingData />
+            <Row label="Browsing history" hint={`Search it, open pages again or delete them. ${keys('history')}`}>
+              <button className="panel-button" onClick={() => zepper.send({ type: 'ui.openHistory' })}>
+                Show History
+              </button>
+            </Row>
+            <Row
+              label="Identify as"
+              keywords="user agent ua browser"
+              hint="The browser websites think you’re using. Google sign-in needs Chrome or Edge."
+            >
+              <select value={settings.userAgent} onChange={(e) => set({ userAgent: e.target.value as UserAgentChoice })}>
+                {Object.entries(USER_AGENT_LABELS).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </Row>
+            {settings.userAgent === 'custom' && (
+              <CustomUserAgent value={settings.customUserAgent} onChange={(customUserAgent) => set({ customUserAgent })} />
+            )}
+            <Row
+              label="Google sign-in compatibility"
+              keywords="login account"
+              hint="Lets Google’s sign-in page accept Zepper. Only affects accounts.google.com."
+            >
+              <Toggle checked={settings.googleSignInCompat} onChange={(googleSignInCompat) => set({ googleSignInCompat })} />
+            </Row>
+          </>
+        )
+
+      case 'passwords':
+        return <PasswordsSettings settings={settings} scope={profileScope} onOpenNeverSaved={() => openPage('neverSaved')} />
+
+      case 'extensions':
+        return <ExtensionsSettings settings={settings} />
+
+      case 'developer':
+        return (
+          <>
+            <Row
+              label="Developer Mode"
+              keywords="devtools inspect console localhost"
+              hint="Sites you’re building get a bar over the page: the full address, DevTools (Console, Network, Inspect), Portrait Mode, captures and split view. On by itself for local sites: localhost, .test and .local addresses, and your network."
+            >
+              <Toggle checked={settings.developerMode} onChange={(developerMode) => set({ developerMode })} />
+            </Row>
+            <SiteListLink
+              label="Sites you’re building"
+              hint={`Turn Developer Mode on or off for any site with ${keys('developerMode')}, from its lock icon, or from its tab’s menu.`}
+              count={settings.developerSites.length}
+              onOpen={() => openPage('developerSites')}
+            />
+            <SiteListLink
+              label="Local sites without it"
+              hint="Local sites you turned Developer Mode off for."
+              count={settings.notDeveloperSites.length}
+              onOpen={() => openPage('notDeveloperSites')}
+            />
+          </>
+        )
+
+      case 'shortcuts':
+        return <ShortcutsSettings settings={settings} />
+    }
+  }
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if (e.key !== 'Escape') return
-      // Esc steps back out of a list's page first, then closes Settings.
-      if (page) show(SUB_PAGES[page].section)
+      // Esc clears a search first, then steps back out of a list's page, then closes Settings.
+      if (query) setQuery('')
+      else if (page) show(SUB_PAGES[page].section)
       else onClose()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [onClose, page])
+  }, [onClose, page, query])
+
+  // Which sections the search found rows in: those whose rows are there (the rest render nothing).
+  useLayoutEffect(() => {
+    if (!searching || !results.current) return
+    const ids = [...results.current.querySelectorAll<HTMLElement>('.settings-result')]
+      .filter((result) => result.querySelector('.settings-result-body > *'))
+      .map((result) => result.dataset.section)
+    setFound(ids.join(' '))
+  })
+  useSearchHighlight(results, searching ? query : '')
 
   return (
     <motion.div
@@ -232,9 +856,28 @@ export function SettingsPanel({
       >
         <nav className="settings-nav">
           <div className="settings-title">Settings</div>
-          {/* Sync only in a build with its service. */}
-          {SECTIONS.filter((s) => s.id !== 'sync' || sync.status.kind !== 'unavailable').map((s) => (
-            <button key={s.id} className={cx('settings-nav-item', section === s.id && 'active')} onClick={() => open(s.id)}>
+          <label className="settings-search">
+            <IconSearch size={13} />
+            <input
+              autoFocus
+              value={query}
+              placeholder="Search"
+              spellCheck={false}
+              aria-label="Search settings"
+              onChange={(e) => {
+                setQuery(e.target.value)
+                body.current?.scrollTo({ top: 0 })
+                setScrolled(false)
+              }}
+            />
+          </label>
+          {/* Sync only in a build with its service. While searching, the sections it found nothing in are greyed. */}
+          {sections.map((s) => (
+            <button
+              key={s.id}
+              className={cx('settings-nav-item', !searching && section === s.id && 'active', searching && !foundIn.has(s.id) && 'unfound')}
+              onClick={() => open(s.id)}
+            >
               <span className="settings-nav-icon" style={{ background: s.color }}>
                 <s.Icon size={12} strokeWidth={2.4} />
               </span>
@@ -244,596 +887,93 @@ export function SettingsPanel({
         </nav>
         <div className="settings-main">
           {/* Stays put while the page scrolls, so closing is always one click away. */}
-          <header className={cx('settings-bar', scrolled && 'scrolled', page && 'sub')}>
-            {page && (
+          <header className={cx('settings-bar', scrolled && 'scrolled', page && !searching && 'sub')}>
+            {page && !searching && (
               <button className="settings-back" title={`Back to ${current.label} (Esc)`} onClick={() => show(section)}>
                 <IconBack size={15} />
               </button>
             )}
-            <h2>{page ? SUB_PAGES[page].title : (current.title ?? current.label)}</h2>
+            <h2>{searching ? 'Search Results' : page ? SUB_PAGES[page].title : (current.title ?? current.label)}</h2>
             <button className="settings-close" title="Close (Esc)" onClick={onClose}>
               <IconClose size={14} />
             </button>
           </header>
           <div className="settings-body" ref={body} onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 0)}>
-            <motion.div
-              key={page ?? section}
-              initial={{ opacity: 0, x: 8 }}
-              animate={{ opacity: 1, x: 0 }}
-              transition={{ type: 'spring', bounce: 0, duration: 0.25 }}
-            >
-              {page === 'sitePermissions' && (
-                <SiteListPage
-                  items={sitePermissions.map((site) => ({ key: site.origin, site: site.host, detail: permissionSummary(site) }))}
-                  action="Reset"
-                  actionTitle={(item) => `Ask again on ${item.site}`}
-                  empty="Sites you allow or block the camera, microphone, location, notifications or pop-ups for show up here."
-                  onAction={(item) => zepper.send({ type: 'site.resetPermissions', origin: item.key })}
-                />
-              )}
-              {page === 'protectionsOff' && (
-                <SiteListPage
-                  items={protectionsOff(settings)}
-                  action="Turn On"
-                  actionTitle={(item) => `Turn protections back on for ${item.site}`}
-                  empty="Sites you turn protections off for (from the lock icon) show up here."
-                  onAction={(item) => zepper.send({ type: 'site.resetProtections', domain: item.key })}
-                />
-              )}
-              {page === 'neverSaved' && (
-                <SiteListPage
-                  items={settings.neverSavePasswords.map((domain) => ({ key: domain, site: domain }))}
-                  action="Remove"
-                  actionTitle={(item) => `Offer to save passwords on ${item.site} again`}
-                  empty="Sites you choose Never for, when Zepper offers to save a password, show up here."
-                  onAction={(item) => set({ neverSavePasswords: settings.neverSavePasswords.filter((d) => d !== item.key) })}
-                />
-              )}
-              {page === 'developerSites' && (
-                <SiteListPage
-                  items={settings.developerSites.map((host) => ({ key: host, site: host }))}
-                  action="Remove"
-                  actionTitle={(item) => `Turn off Developer Mode for ${item.site}`}
-                  empty={`Sites you turn Developer Mode on for (${keys('developerMode')}, their lock icon or their tab’s menu) show up here.`}
-                  onAction={(item) => set({ developerSites: settings.developerSites.filter((h) => h !== item.key) })}
-                />
-              )}
-              {page === 'notDeveloperSites' && (
-                <SiteListPage
-                  items={settings.notDeveloperSites.map((host) => ({ key: host, site: host }))}
-                  action="Turn On"
-                  actionTitle={(item) => `Turn Developer Mode back on for ${item.site}`}
-                  empty="Local sites you turn Developer Mode off for show up here."
-                  onAction={(item) => set({ notDeveloperSites: settings.notDeveloperSites.filter((h) => h !== item.key) })}
-                />
-              )}
-              {!page && section === 'general' && (
-                <>
-                  <Row
-                    label="Default browser"
-                    hint={
-                      defaultBrowser
-                        ? 'Links you open in other apps open in Zepper.'
-                        : 'Open links from other apps (Mail, Slack, Notes…) in Zepper.'
-                    }
-                  >
-                    {defaultBrowser ? (
-                      <span className="settings-status">Zepper is your default browser</span>
-                    ) : (
-                      <button className="panel-button" onClick={() => zepper.send({ type: 'app.makeDefaultBrowser' })}>
-                        Make Default
-                      </button>
-                    )}
-                  </Row>
-                  {isMac && (
-                    <>
-                      <Row
-                        label="Apple Intelligence features"
-                        hint={
-                          settings.aiFeatures && !intelligence.ai && !intelligence.translation
-                            ? (intelligence.reason ?? 'Not available on this Mac.')
-                            : 'Page summaries and questions, translation, history search by meaning and Tidy Tabs. Everything runs on your Mac.'
-                        }
-                      >
-                        <Toggle checked={settings.aiFeatures} onChange={(aiFeatures) => set({ aiFeatures })} />
-                      </Row>
-                      <Row
-                        label="Offer to translate pages"
-                        hint="When a page isn’t in your language, a translate button appears in the address bar. Translation runs on your Mac."
-                      >
-                        <Toggle
-                          checked={settings.aiFeatures && settings.offerTranslation}
-                          disabled={!settings.aiFeatures}
-                          onChange={(offerTranslation) => set({ offerTranslation })}
-                        />
-                      </Row>
-                      <Row label="Translate into" hint="Your Mac’s language, or another one.">
-                        <select value={settings.translateTo} onChange={(e) => set({ translateTo: e.target.value })}>
-                          <option value="">My Mac’s language</option>
-                          {TRANSLATION_LANGUAGES.map((code) => (
-                            <option key={code} value={code}>
-                              {new Intl.DisplayNames([navigator.language], { type: 'language' }).of(code)}
-                            </option>
-                          ))}
-                        </select>
-                      </Row>
-                    </>
-                  )}
-                  <Row
-                    label="New windows open"
-                    hint={`${keys('newWindow')}. With your spaces: every space, with its sign-ins and Essentials, starting on the one you're in (pinned and open tabs stay in your main window).`}
-                  >
-                    <Segmented
-                      value={settings.newWindowSpace}
-                      options={[
-                        ['current', 'With your spaces'],
-                        ['empty', 'Empty']
-                      ]}
-                      onChange={(newWindowSpace) => set({ newWindowSpace })}
-                    />
-                  </Row>
-                  <UpdatesRow update={update} />
-                  <Row
-                    label="Download updates automatically"
-                    hint="Zepper looks for a new version every few hours and gets it ready; an Update button then appears in the sidebar."
-                  >
-                    <Toggle
-                      checked={settings.autoUpdate}
-                      disabled={update.state === 'off'}
-                      onChange={(autoUpdate) => set({ autoUpdate })}
-                    />
-                  </Row>
-                  <Row
-                    label="Import from another browser"
-                    hint="Open tabs (Arc’s spaces too), history and passwords from Chrome, Arc, Brave, Edge, Firefox, Safari and others."
-                  >
-                    <button className="panel-button" onClick={() => zepper.send({ type: 'ui.openOnboarding', step: 'import' })}>
-                      Import…
+            {searching ? (
+              <div className="settings-results" ref={results}>
+                {sections.map((s) => (
+                  <section key={s.id} className="settings-result" data-section={s.id} hidden={!foundIn.has(s.id)}>
+                    <button className="settings-result-title" title={`Open ${s.label}`} onClick={() => open(s.id)}>
+                      <span className="settings-nav-icon" style={{ background: s.color }}>
+                        <s.Icon size={11} strokeWidth={2.4} />
+                      </span>
+                      {s.title ?? s.label}
+                      <IconChevronRight size={11} />
                     </button>
-                  </Row>
-                  <Row label="Welcome and setup" hint="Import from other browsers, pick a look and see what Zepper can do.">
-                    <button className="panel-button" onClick={() => zepper.send({ type: 'ui.openOnboarding' })}>
-                      Show Again
-                    </button>
-                  </Row>
-                </>
-              )}
-
-              {!page && section === 'appearance' && (
-                <>
-                  <Row label="Theme" hint="Websites follow this too.">
-                    <Segmented
-                      value={settings.colorScheme}
-                      options={[
-                        ['system', 'Auto'],
-                        ['light', 'Light'],
-                        ['dark', 'Dark']
-                      ]}
-                      onChange={(colorScheme) => set({ colorScheme })}
-                    />
-                  </Row>
-                  {isMac && (
-                    <Row label="App icon" hint="Auto follows your Mac’s icon style (System Settings › Appearance), like your other apps.">
-                      <Segmented
-                        value={settings.appIcon}
-                        options={[
-                          ['auto', 'Auto'],
-                          ['light', 'Light'],
-                          ['dark', 'Dark']
-                        ]}
-                        onChange={(appIcon) => set({ appIcon })}
-                      />
-                    </Row>
-                  )}
-                  {isLinux && (
-                    <Row
-                      label="Use the system title bar"
-                      hint="Your desktop’s own title bar and borders around the window, with its corners. Off: Zepper’s window buttons sit in the sidebar instead, and pages get more room. For windows you open next."
-                    >
-                      <Toggle checked={settings.systemTitleBar} onChange={(systemTitleBar) => set({ systemTitleBar })} />
-                    </Row>
-                  )}
-                  <Row label="Sidebar position">
-                    <Segmented
-                      value={settings.sidebarPosition}
-                      options={[
-                        ['left', 'Left'],
-                        ['right', 'Right']
-                      ]}
-                      onChange={(sidebarPosition) => set({ sidebarPosition })}
-                    />
-                  </Row>
-                  <Row label="Tab density">
-                    <Segmented
-                      value={settings.density}
-                      options={[
-                        ['comfortable', 'Comfortable'],
-                        ['compact', 'Compact']
-                      ]}
-                      onChange={(density) => set({ density })}
-                    />
-                  </Row>
-                  {/* Linux has no system material to see through (the window is solid there). */}
-                  {!isLinux && (
-                    <Row
-                      label="Transparency"
-                      hint={settings.transparency === 0 ? 'Solid window' : `${Math.round(settings.transparency * 100)}% see-through`}
-                    >
-                      <input
-                        type="range"
-                        min={0}
-                        max={1}
-                        step={0.05}
-                        value={settings.transparency}
-                        onChange={(e) => set({ transparency: Number(e.target.value) })}
-                      />
-                    </Row>
-                  )}
-                  <Row label="Content gap" hint={`${settings.contentGap}px around the page`}>
-                    <input
-                      type="range"
-                      min={0}
-                      max={16}
-                      step={1}
-                      value={settings.contentGap}
-                      onChange={(e) => set({ contentGap: Number(e.target.value) })}
-                    />
-                  </Row>
-                  <Row label="Corner radius" hint={`${settings.cornerRadius}px`}>
-                    <input
-                      type="range"
-                      min={0}
-                      max={18}
-                      step={1}
-                      value={settings.cornerRadius}
-                      onChange={(e) => set({ cornerRadius: Number(e.target.value) })}
-                    />
-                  </Row>
-                  <Row label="Essentials glow" hint="Tint the active Essential with its icon’s colour.">
-                    <Toggle checked={settings.essentialsGlow} onChange={(essentialsGlow) => set({ essentialsGlow })} />
-                  </Row>
-                  <Row label="Reduce motion" hint="Turn off animations.">
-                    <Toggle checked={settings.reduceMotion} onChange={(reduceMotion) => set({ reduceMotion })} />
-                  </Row>
-                </>
-              )}
-
-              {!page && section === 'tabs' && (
-                <>
-                  <Row label="New tabs open at">
-                    <Segmented
-                      value={settings.newTabPosition}
-                      options={[
-                        ['top', 'Top'],
-                        ['bottom', 'Bottom']
-                      ]}
-                      onChange={(newTabPosition) => set({ newTabPosition })}
-                    />
-                  </Row>
-                  <Row label="Quick View" hint={QUICK_VIEW_HINTS[settings.quickView]}>
-                    <Segmented
-                      value={settings.quickView}
-                      options={[
-                        ['click', 'Click'],
-                        ['modifier', `${QUICK_VIEW_KEY}-click`],
-                        ['off', 'Off']
-                      ]}
-                      onChange={(quickView) => set({ quickView })}
-                    />
-                  </Row>
-                  <Row
-                    label="Memory Saver"
-                    hint={`Tabs you haven’t looked at for a while give back their memory and reload when you open them. Time ${YOUR_COMPUTER} is asleep or locked doesn’t count. Tabs you keep coming back to, pinned tabs, and tabs playing sound, in a call or with something typed stay.`}
-                  >
-                    <Toggle checked={settings.memorySaver} onChange={(memorySaver) => set({ memorySaver })} />
-                  </Row>
-                  <Row label="How soon" hint={MEMORY_SAVER_HINTS[settings.memorySaverMode]}>
-                    <Segmented
-                      value={settings.memorySaverMode}
-                      options={[
-                        ['moderate', 'Moderate'],
-                        ['balanced', 'Balanced'],
-                        ['maximum', 'Maximum']
-                      ]}
-                      onChange={(memorySaverMode) => set({ memorySaverMode })}
-                    />
-                  </Row>
-                  <Row label="Closing a pinned tab" hint={`What ${keys('closeTab')} does on pinned tabs and Essentials.`}>
-                    <select
-                      value={settings.pinnedCloseBehavior}
-                      onChange={(e) => set({ pinnedCloseBehavior: e.target.value as PinnedCloseBehavior })}
-                    >
-                      {Object.entries(PINNED_CLOSE_LABELS).map(([value, label]) => (
-                        <option key={value} value={value}>
-                          {label}
-                        </option>
-                      ))}
-                    </select>
-                  </Row>
-                  <Row label="Reopen tabs from last time" hint="Your open tabs come back when Zepper starts. Pinned tabs always do.">
-                    <Toggle checked={settings.restoreTabs} onChange={(restoreTabs) => set({ restoreTabs })} />
-                  </Row>
-                  <Row label="Keep Essentials" hint="Essentials stay between launches. Turn off to start each launch with none.">
-                    <Toggle checked={settings.keepEssentials} onChange={(keepEssentials) => set({ keepEssentials })} />
-                  </Row>
-                  <Row
-                    label="Suggest closing tabs you haven’t opened in"
-                    hint="A card above your tabs offers to close them or put them in a folder."
-                  >
-                    <select value={settings.staleTabDays} onChange={(e) => set({ staleTabDays: Number(e.target.value) })}>
-                      <option value={1}>A day</option>
-                      <option value={3}>3 days</option>
-                      <option value={7}>A week</option>
-                      <option value={14}>Two weeks</option>
-                      <option value={0}>Never</option>
-                    </select>
-                  </Row>
-                  <Row label="After closing a tab, go to the most recently used tab" hint="Otherwise the tab next to it.">
-                    <Toggle checked={settings.closeSelectsRecent} onChange={(closeSelectsRecent) => set({ closeSelectsRecent })} />
-                  </Row>
-                  <Row
-                    label="Tidy button"
-                    hint={
-                      tidy.kind === 'ai'
-                        ? 'Groups related tabs into folders with Apple Intelligence, on this Mac.'
-                        : `Groups tabs from the same site into folders. ${tidy.reason}`.trim()
-                    }
-                  >
-                    <Toggle checked={settings.showTidy} onChange={(showTidy) => set({ showTidy })} />
-                  </Row>
-                </>
-              )}
-
-              {!page && section === 'media' && (
-                <>
-                  <Row label="Now playing in the sidebar" hint="Controls for media playing in a tab you’re not looking at.">
-                    <Toggle checked={settings.showMediaCard} onChange={(showMediaCard) => set({ showMediaCard })} />
-                  </Row>
-                  <Row label="When another tab starts playing" hint="What to do with media that’s already playing elsewhere.">
-                    <Segmented
-                      value={settings.otherMedia}
-                      options={[
-                        ['nothing', 'Keep playing'],
-                        ['offer', 'Offer to pause'],
-                        ['pause', 'Pause others']
-                      ]}
-                      onChange={(otherMedia) => set({ otherMedia })}
-                    />
-                  </Row>
-                  <Row
-                    label="Picture-in-picture when you leave a video"
-                    hint="A playing video floats in a mini player until you come back."
-                  >
-                    <Toggle checked={settings.autoPictureInPicture} onChange={(autoPictureInPicture) => set({ autoPictureInPicture })} />
-                  </Row>
-                  <Row label="Play protected content (Google Widevine)" hint={widevineHint(widevine)}>
-                    {settings.widevine && widevine.state === 'restart' && (
-                      <button className="settings-inline-button" onClick={() => zepper.send({ type: 'app.relaunch' })}>
-                        Restart now
-                      </button>
-                    )}
-                    <Toggle checked={settings.widevine && widevine.state !== 'unavailable'} onChange={(on) => set({ widevine: on })} />
-                  </Row>
-                  {!settings.widevine && (
-                    <Row label="Ask when a site needs it" hint="Offer to turn Widevine on when a page asks for it.">
-                      <Toggle checked={settings.widevinePrompt} onChange={(widevinePrompt) => set({ widevinePrompt })} />
-                    </Row>
-                  )}
-                  <Row label="Picture-in-picture size" hint="Relative to your screen. Resize the player to fine-tune it.">
-                    <Segmented
-                      value={settings.pipSize}
-                      options={[
-                        ['small', 'Small'],
-                        ['medium', 'Medium'],
-                        ['large', 'Large']
-                      ]}
-                      onChange={(pipSize) => set({ pipSize })}
-                    />
-                  </Row>
-                </>
-              )}
-
-              {!page && section === 'search' && (
-                <>
-                  <Row label="Search engine">
-                    <select value={settings.searchEngine} onChange={(e) => set({ searchEngine: e.target.value as SearchEngineId })}>
-                      {Object.entries(SEARCH_ENGINES).map(([id, engine]) => (
-                        <option key={id} value={id}>
-                          {engine.name}
-                        </option>
-                      ))}
-                    </select>
-                  </Row>
-                  <Row label="Search suggestions" hint="Ask the search engine for suggestions while you type.">
-                    <Toggle checked={settings.searchSuggestions} onChange={(searchSuggestions) => set({ searchSuggestions })} />
-                  </Row>
-                  <Row label="DuckDuckGo bangs" hint="Type !yt cats or !gh zepper to go straight to the site's search, without a detour.">
-                    <Toggle checked={settings.bangs} onChange={(bangs) => set({ bangs })} />
-                  </Row>
-                  <Row label="Recently visited sites" hint="An empty command bar lists sites you visited lately.">
-                    <Toggle checked={settings.paletteRecents} onChange={(paletteRecents) => set({ paletteRecents })} />
-                  </Row>
-                </>
-              )}
-
-              {!page && section === 'sync' && <SyncSettings sync={sync} />}
-
-              {!page && section === 'downloads' && (
-                <>
-                  <Row label="Save downloads to" hint={settings.downloadPath || 'Downloads folder'}>
-                    <button className="panel-button" onClick={() => zepper.send({ type: 'settings.chooseDownloadFolder' })}>
-                      Change…
-                    </button>
-                    {settings.downloadPath && (
-                      <button className="panel-button" onClick={() => set({ downloadPath: '' })}>
-                        Reset
-                      </button>
-                    )}
-                  </Row>
-                  <Row label="Ask where to save each file">
-                    <Toggle checked={settings.downloadAsk} onChange={(downloadAsk) => set({ downloadAsk })} />
-                  </Row>
-                  <Row label="Your downloads" hint={`Progress, finished files and ${SHOW_IN_FOLDER}. ${keys('downloads')}`}>
-                    <button className="panel-button" onClick={() => zepper.send({ type: 'ui.downloads' })}>
-                      Show Downloads
-                    </button>
-                  </Row>
-                </>
-              )}
-
-              {!page && section === 'gestures' && (
-                <>
-                  <Row label="Swipe between spaces" hint="Two-finger swipe on the sidebar.">
-                    <Toggle checked={settings.swipeBetweenSpaces} onChange={(swipeBetweenSpaces) => set({ swipeBetweenSpaces })} />
-                  </Row>
-                  <Row label="Swipe to go back and forward" hint="Two-finger swipe on a page.">
-                    <Toggle checked={settings.swipeToNavigate} onChange={(swipeToNavigate) => set({ swipeToNavigate })} />
-                  </Row>
-                  <Row
-                    label="Shift-right-click for Zepper’s menu"
-                    hint="On sites with their own right-click menu, hold Shift to get Zepper’s instead. Applies as pages load."
-                  >
-                    <Toggle checked={settings.shiftRightClick} onChange={(shiftRightClick) => set({ shiftRightClick })} />
-                  </Row>
-                  <Row label="Wrap around spaces" hint="Next space after the last one is the first.">
-                    <Toggle checked={settings.wrapSpaces} onChange={(wrapSpaces) => set({ wrapSpaces })} />
-                  </Row>
-                  <Row label="Reveal sidebar on hover in compact mode">
-                    <Toggle checked={settings.compactRevealOnHover} onChange={(compactRevealOnHover) => set({ compactRevealOnHover })} />
-                  </Row>
-                </>
-              )}
-
-              {!page && section === 'privacy' && (
-                <>
-                  <Row
-                    label="Block ads and trackers"
-                    hint="The lists Brave uses, built in: uBlock Origin’s, EasyList’s and Brave’s own. Turn protections off for one site from the lock icon."
-                  >
-                    <Toggle checked={settings.adblock} onChange={(adblock) => set({ adblock })} />
-                  </Row>
-                  <SiteListLink
-                    label="Sites with protections off"
-                    hint="Sites you turned protections off for, from the lock icon. Turn them back on here."
-                    count={protectionsOff(settings).length}
-                    onOpen={() => openPage('protectionsOff')}
+                    <div className="settings-result-body">
+                      <SearchScope query={query} section={`${s.label} ${s.title ?? ''}`}>
+                        {rows(s.id)}
+                      </SearchScope>
+                    </div>
+                  </section>
+                ))}
+                {foundIn.size === 0 && <p className="settings-results-empty">No settings match “{query.trim()}”.</p>}
+              </div>
+            ) : (
+              <motion.div
+                key={page ?? section}
+                initial={{ opacity: 0, x: 8 }}
+                animate={{ opacity: 1, x: 0 }}
+                transition={{ type: 'spring', bounce: 0, duration: 0.25 }}
+              >
+                {page === 'sitePermissions' && (
+                  <SiteListPage
+                    items={sitePermissions.map((site) => ({ key: site.origin, site: site.host, detail: permissionSummary(site) }))}
+                    action="Reset"
+                    actionTitle={(item) => `Ask again on ${item.site}`}
+                    empty="Sites you allow or block the camera, microphone, location, notifications or pop-ups for show up here."
+                    onAction={(item) => zepper.send({ type: 'site.resetPermissions', origin: item.key })}
                   />
-                  <Row label="Hide cookie banners" hint="Hides cookie consent pop-ups, with Brave’s cookie notice blocker.">
-                    <Toggle checked={settings.hideCookieBanners} onChange={(hideCookieBanners) => set({ hideCookieBanners })} />
-                  </Row>
-                  <Row
-                    label="Block fingerprinting"
-                    hint="Adds tiny per-site noise to canvas, WebGL and audio readouts and hides local network addresses, so sites can’t recognise you."
-                  >
-                    <Toggle checked={settings.blockFingerprinting} onChange={(blockFingerprinting) => set({ blockFingerprinting })} />
-                  </Row>
-                  <Row
-                    label="Block cross-site cookies"
-                    hint="Embedded content from other sites can’t set or read cookies, so it can’t follow you around. Sign-in frames still work."
-                  >
-                    <Toggle checked={settings.blockCrossSiteCookies} onChange={(blockCrossSiteCookies) => set({ blockCrossSiteCookies })} />
-                  </Row>
-                  <Row
-                    label="Upgrade connections to HTTPS"
-                    hint="Loads sites over HTTPS when they support it, and falls back when they don’t."
-                  >
-                    <Toggle checked={settings.httpsUpgrade} onChange={(httpsUpgrade) => set({ httpsUpgrade })} />
-                  </Row>
-                  <Row
-                    label="Remove trackers from links"
-                    hint="Strips click identifiers like fbclid and gclid, and opens Google AMP pages on the real site."
-                  >
-                    <Toggle checked={settings.cleanLinks} onChange={(cleanLinks) => set({ cleanLinks })} />
-                  </Row>
-                  <Row
-                    label="Secure DNS"
-                    hint="Encrypts site lookups, so your network can’t see or change where you go. Automatic uses your DNS provider’s encryption when it offers it."
-                  >
-                    <select value={settings.secureDns} onChange={(e) => set({ secureDns: e.target.value as SecureDns })}>
-                      <option value="automatic">Automatic</option>
-                      <option value="cloudflare">Cloudflare</option>
-                      <option value="quad9">Quad9</option>
-                      <option value="google">Google</option>
-                      <option value="off">Off</option>
-                    </select>
-                  </Row>
-                  <Row
-                    label="Block pop-up floods"
-                    hint="Windows you open are never blocked, and sites can open a couple on their own; one that keeps opening them is stopped. Change it for a site from its lock icon."
-                  >
-                    <Toggle checked={settings.blockPopups} onChange={(blockPopups) => set({ blockPopups })} />
-                  </Row>
-                  <SiteListLink
-                    label="Site permissions"
-                    hint={`What you’ve allowed or blocked for each site${profileScope ? ` in ${listNames(profileScope)}` : ''} (camera, microphone, location, notifications, pop-ups).`}
-                    count={sitePermissions.length}
-                    onOpen={() => openPage('sitePermissions')}
+                )}
+                {page === 'protectionsOff' && (
+                  <SiteListPage
+                    items={protectionsOff(settings)}
+                    action="Turn On"
+                    actionTitle={(item) => `Turn protections back on for ${item.site}`}
+                    empty="Sites you turn protections off for (from the lock icon) show up here."
+                    onAction={(item) => zepper.send({ type: 'site.resetProtections', domain: item.key })}
                   />
-                  {isMac && <SystemAccessRows access={systemAccess} />}
-                  <Row label="Ask sites not to sell or share my data" hint="Sends Global Privacy Control.">
-                    <Toggle checked={settings.globalPrivacyControl} onChange={(globalPrivacyControl) => set({ globalPrivacyControl })} />
-                  </Row>
-                  <Row label="Clear history when Zepper quits" hint="Every space’s. Your tabs, spaces and sign-ins stay.">
-                    <Toggle checked={settings.clearHistoryOnQuit} onChange={(clearHistoryOnQuit) => set({ clearHistoryOnQuit })} />
-                  </Row>
-                  <ClearBrowsingData />
-                  <Row label="Browsing history" hint={`Search it, open pages again or delete them. ${keys('history')}`}>
-                    <button className="panel-button" onClick={() => zepper.send({ type: 'ui.openHistory' })}>
-                      Show History
-                    </button>
-                  </Row>
-                  <Row label="Identify as" hint="The browser websites think you’re using. Google sign-in needs Chrome or Edge.">
-                    <select value={settings.userAgent} onChange={(e) => set({ userAgent: e.target.value as UserAgentChoice })}>
-                      {Object.entries(USER_AGENT_LABELS).map(([value, label]) => (
-                        <option key={value} value={value}>
-                          {label}
-                        </option>
-                      ))}
-                    </select>
-                  </Row>
-                  {settings.userAgent === 'custom' && (
-                    <CustomUserAgent value={settings.customUserAgent} onChange={(customUserAgent) => set({ customUserAgent })} />
-                  )}
-                  <Row
-                    label="Google sign-in compatibility"
-                    hint="Lets Google’s sign-in page accept Zepper. Only affects accounts.google.com."
-                  >
-                    <Toggle checked={settings.googleSignInCompat} onChange={(googleSignInCompat) => set({ googleSignInCompat })} />
-                  </Row>
-                </>
-              )}
-
-              {!page && section === 'passwords' && (
-                <PasswordsSettings settings={settings} scope={profileScope} onOpenNeverSaved={() => openPage('neverSaved')} />
-              )}
-
-              {!page && section === 'extensions' && <ExtensionsSettings settings={settings} />}
-
-              {!page && section === 'developer' && (
-                <>
-                  <Row
-                    label="Developer Mode"
-                    hint="Sites you’re building get a bar over the page: the full address, DevTools (Console, Network, Inspect), Portrait Mode, captures and split view. On by itself for local sites: localhost, .test and .local addresses, and your network."
-                  >
-                    <Toggle checked={settings.developerMode} onChange={(developerMode) => set({ developerMode })} />
-                  </Row>
-                  <SiteListLink
-                    label="Sites you’re building"
-                    hint={`Turn Developer Mode on or off for any site with ${keys('developerMode')}, from its lock icon, or from its tab’s menu.`}
-                    count={settings.developerSites.length}
-                    onOpen={() => openPage('developerSites')}
+                )}
+                {page === 'neverSaved' && (
+                  <SiteListPage
+                    items={settings.neverSavePasswords.map((domain) => ({ key: domain, site: domain }))}
+                    action="Remove"
+                    actionTitle={(item) => `Offer to save passwords on ${item.site} again`}
+                    empty="Sites you choose Never for, when Zepper offers to save a password, show up here."
+                    onAction={(item) => set({ neverSavePasswords: settings.neverSavePasswords.filter((d) => d !== item.key) })}
                   />
-                  <SiteListLink
-                    label="Local sites without it"
-                    hint="Local sites you turned Developer Mode off for."
-                    count={settings.notDeveloperSites.length}
-                    onOpen={() => openPage('notDeveloperSites')}
+                )}
+                {page === 'developerSites' && (
+                  <SiteListPage
+                    items={settings.developerSites.map((host) => ({ key: host, site: host }))}
+                    action="Remove"
+                    actionTitle={(item) => `Turn off Developer Mode for ${item.site}`}
+                    empty={`Sites you turn Developer Mode on for (${keys('developerMode')}, their lock icon or their tab’s menu) show up here.`}
+                    onAction={(item) => set({ developerSites: settings.developerSites.filter((h) => h !== item.key) })}
                   />
-                </>
-              )}
-
-              {!page && section === 'shortcuts' && <ShortcutsSettings settings={settings} />}
-            </motion.div>
+                )}
+                {page === 'notDeveloperSites' && (
+                  <SiteListPage
+                    items={settings.notDeveloperSites.map((host) => ({ key: host, site: host }))}
+                    action="Turn On"
+                    actionTitle={(item) => `Turn Developer Mode back on for ${item.site}`}
+                    empty="Local sites you turn Developer Mode off for show up here."
+                    onAction={(item) => set({ notDeveloperSites: settings.notDeveloperSites.filter((h) => h !== item.key) })}
+                  />
+                )}
+                {!page && rows(section)}
+              </motion.div>
+            )}
           </div>
         </div>
       </motion.div>
@@ -841,11 +981,15 @@ export function SettingsPanel({
   )
 }
 
+const CLEAR_HINT =
+  'Cookies, site data and cached files are cleared from every space, for all time. Clearing cookies signs you out of sites.'
+
 /** Settings › Privacy: clear history, cookies, cache or the downloads list in one go. */
-function ClearBrowsingData(): React.JSX.Element {
+function ClearBrowsingData(): React.JSX.Element | null {
   const [range, setRange] = useState('hour')
   const [what, setWhat] = useState({ history: true, cookies: false, cache: true, downloads: false })
   const [confirming, setConfirming] = useState(false)
+  const { finds } = useSettingsSearch()
   const nothing = !Object.values(what).some(Boolean)
   const toggle = (key: keyof typeof what): void => setWhat((w) => ({ ...w, [key]: !w[key] }))
   const clear = (): void => {
@@ -866,13 +1010,13 @@ function ClearBrowsingData(): React.JSX.Element {
     zepper.send({ type: 'data.clear', since, ...what })
     setConfirming(false)
   }
+  if (!finds('Clear browsing data', CLEAR_HINT, 'history cookies site data cached images files downloads list delete erase cache'))
+    return null
   return (
     <div className="settings-row settings-row-stacked">
       <div className="settings-row-text">
         <div className="settings-row-label">Clear browsing data</div>
-        <div className="settings-row-hint">
-          Cookies, site data and cached files are cleared from every space, for all time. Clearing cookies signs you out of sites.
-        </div>
+        <div className="settings-row-hint">{CLEAR_HINT}</div>
       </div>
       <div className="clear-data">
         <label className="clear-data-option">
@@ -940,7 +1084,7 @@ function UpdatesRow({ update }: { update: UpdateStatus }): React.JSX.Element {
     }
   })()
   return (
-    <Row label="Updates" hint={hint}>
+    <Row label="Updates" hint={hint} keywords="version new check now">
       {control}
     </Row>
   )
@@ -1006,24 +1150,14 @@ function SystemAccessRows({ access }: { access: SystemAccess }): React.JSX.Eleme
   )
 }
 
-function Row({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }): React.JSX.Element {
-  return (
-    <div className="settings-row">
-      <div className="settings-row-text">
-        <div className="settings-row-label">{label}</div>
-        {hint && <div className="settings-row-hint">{hint}</div>}
-      </div>
-      <div className="settings-row-control">{children}</div>
-    </div>
-  )
-}
-
 /** The custom user agent field; saved when you leave it or press Return, not on every keystroke. */
-function CustomUserAgent({ value, onChange }: { value: string; onChange: (value: string) => void }): React.JSX.Element {
+function CustomUserAgent({ value, onChange }: { value: string; onChange: (value: string) => void }): React.JSX.Element | null {
   const [draft, setDraft] = useState(value)
+  const { finds } = useSettingsSearch()
   const commit = (): void => {
     if (draft.trim() !== value) onChange(draft.trim())
   }
+  if (!finds('Custom user agent', 'Takes effect as pages load. Leave empty to use Chrome’s.', 'ua identify as browser')) return null
   return (
     <div className="settings-row settings-row-stacked">
       <div className="settings-row-text">

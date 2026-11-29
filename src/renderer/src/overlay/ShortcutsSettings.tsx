@@ -11,6 +11,7 @@ import {
 } from '@shared/shortcuts'
 import { zepper } from '../bridge'
 import { cx } from '../util'
+import { useSettingsSearch } from './SettingsSearch'
 
 /**
  * Settings › Shortcuts: every command's shortcut, which you can change. Click one and press the new
@@ -18,7 +19,7 @@ import { cx } from '../util'
  * own (Copy, Quit) aren't yours to give, and the system's are allowed with a warning, as it may take
  * them first.
  */
-export function ShortcutsSettings({ settings }: { settings: Settings }): React.JSX.Element {
+export function ShortcutsSettings({ settings }: { settings: Settings }): React.JSX.Element | null {
   const platform = zepper.platform
   const custom = settings.shortcuts
   const [recording, setRecording] = useState<string | null>(null)
@@ -29,6 +30,8 @@ export function ShortcutsSettings({ settings }: { settings: Settings }): React.J
   /** Why the keys you pressed weren't taken. */
   const [refused, setRefused] = useState<{ id: string; text: string } | null>(null)
   const [filter, setFilter] = useState('')
+  // Among search results: the commands that search finds, by their names or their keys.
+  const search = useSettingsSearch()
 
   const save = (patch: Record<string, string | undefined>): void => {
     const next = { ...custom }
@@ -84,43 +87,51 @@ export function ShortcutsSettings({ settings }: { settings: Settings }): React.J
   }, [recording, custom, platform])
 
   const groups = useMemo(() => {
-    const needle = filter.trim().toLowerCase()
+    const needle = (search.searching ? search.query : filter).trim().toLowerCase()
     const shown = SHORTCUT_COMMANDS.filter((c) => {
       if (!needle) return true
       const keys = acceleratorFor(c.id, custom, platform)
-      return c.label.toLowerCase().includes(needle) || (keys !== null && acceleratorLabel(keys, platform).toLowerCase().includes(needle))
+      const keysFound = keys !== null && keysMatch(acceleratorLabel(keys, platform).toLowerCase(), needle)
+      if (search.searching) return keysFound || search.finds(c.label, c.group, 'shortcut keyboard keys')
+      return c.label.toLowerCase().includes(needle) || keysFound
     })
     const byGroup = new Map<string, ShortcutCommand[]>()
     for (const command of shown) byGroup.set(command.group, [...(byGroup.get(command.group) ?? []), command])
     return [...byGroup]
-  }, [filter, custom, platform])
+    // search.finds is new each render; what it finds by is the query.
+  }, [filter, custom, platform, search.searching, search.query])
 
   const changed = Object.keys(custom).length > 0
+  if (search.searching && groups.length === 0) return null
 
   return (
     <div className="shortcuts">
-      <div className="shortcuts-tools">
-        <input
-          className="settings-input shortcuts-filter"
-          placeholder="Search shortcuts"
-          value={filter}
-          spellCheck={false}
-          onChange={(e) => setFilter(e.target.value)}
-        />
-        {changed && (
-          <button
-            className="panel-button"
-            onClick={() => {
-              setOffer(null)
-              setRefused(null)
-              zepper.send({ type: 'settings.update', patch: { shortcuts: {} } })
-            }}
-          >
-            Restore Defaults
-          </button>
-        )}
-      </div>
-      <p className="shortcuts-note">Click a shortcut, then press the keys you want. ⌫ removes it; Esc leaves it as it is.</p>
+      {!search.searching && (
+        <>
+          <div className="shortcuts-tools">
+            <input
+              className="settings-input shortcuts-filter"
+              placeholder="Search shortcuts"
+              value={filter}
+              spellCheck={false}
+              onChange={(e) => setFilter(e.target.value)}
+            />
+            {changed && (
+              <button
+                className="panel-button"
+                onClick={() => {
+                  setOffer(null)
+                  setRefused(null)
+                  zepper.send({ type: 'settings.update', patch: { shortcuts: {} } })
+                }}
+              >
+                Restore Defaults
+              </button>
+            )}
+          </div>
+          <p className="shortcuts-note">Click a shortcut, then press the keys you want. ⌫ removes it; Esc leaves it as it is.</p>
+        </>
+      )}
 
       {groups.map(([group, commands]) => (
         <section key={group} className="shortcut-group">
@@ -135,7 +146,7 @@ export function ShortcutsSettings({ settings }: { settings: Settings }): React.J
               return (
                 <div key={command.id} className="shortcut-item">
                   <div className="shortcut-row">
-                    <span>{command.label}</span>
+                    <span className="shortcut-label">{command.label}</span>
                     <span className="shortcut-controls">
                       {command.id in custom && (
                         <button
@@ -201,6 +212,12 @@ export function ShortcutsSettings({ settings }: { settings: Settings }): React.J
 }
 
 /** The modifiers held, as an accelerator's (⌘ is CmdOrCtrl on a Mac; on Linux Ctrl is). */
+/** Whether a shortcut's keys are what you typed: ⌘⇧T finds ⇧⌘T, the same keys in another order. */
+function keysMatch(label: string, typed: string): boolean {
+  const want = typed.replace(/\s+/g, '')
+  return label.includes(want) || (/[⌘⌥⌃⇧]/.test(want) && [...want].every((key) => label.includes(key)))
+}
+
 function modifiersOf(event: { meta: boolean; control: boolean; alt: boolean; shift: boolean }, platform: string): string[] {
   const mods: string[] = []
   if (platform === 'darwin' ? event.meta : event.control) mods.push('CmdOrCtrl')

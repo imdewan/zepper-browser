@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { IconChevronRight, IconSearch } from '../icons'
+import { useSettingsSearch } from './SettingsSearch'
 
 /** One site on a list page: what's set for it, and the button that undoes it. */
 export interface SiteListItem {
@@ -77,7 +78,9 @@ export function SiteListLink({
   hint: string
   count: number
   onOpen: () => void
-}): React.JSX.Element {
+}): React.JSX.Element | null {
+  const { finds } = useSettingsSearch()
+  if (!finds(label, hint, 'sites list')) return null
   return (
     <div className="settings-row">
       <div className="settings-row-text">

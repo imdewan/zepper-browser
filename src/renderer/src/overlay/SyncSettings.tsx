@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import qrcode from 'qrcode-generator'
 import type { SyncSnapshot } from '@shared/types'
 import { zepper } from '../bridge'
+import { Row, useSettingsSearch } from './SettingsSearch'
 
 /**
  * Settings › Sync: Zepper for iPhone (and your other computers) with the same spaces, Essentials and
@@ -27,13 +28,14 @@ export function SyncSettings({ sync }: { sync: SyncSnapshot }): React.JSX.Elemen
       <>
         <Row
           label="Sync with Zepper for iPhone"
+          keywords="phone devices encrypted"
           hint="Your spaces, Essentials and pinned tabs, the same on your phone, and each other’s open tabs. Encrypted on your devices: no one else can read them."
         >
           <button className="panel-button primary" onClick={() => zepper.send({ type: 'sync.start' })}>
             Sync with Phone
           </button>
         </Row>
-        <Row label="Have a sync code?" hint="From Zepper on another device (Settings › Sync).">
+        <Row label="Have a sync code?" hint="From Zepper on another device (Settings › Sync)." keywords="join enter">
           {!typing && (
             <button className="panel-button" onClick={() => setTyping(true)}>
               Enter Code…
@@ -82,6 +84,7 @@ export function SyncSettings({ sync }: { sync: SyncSnapshot }): React.JSX.Elemen
               : 'Sync stopped'
         }
         hint={status.kind === 'error' ? status.message : 'Each device keeps its own sign-ins and history.'}
+        keywords="add a device phone"
       >
         {!sync.code && (
           <button className="panel-button" onClick={() => zepper.send({ type: 'sync.showCode', show: true })}>
@@ -117,7 +120,9 @@ export function SyncQr({ code, className = 'sync-qr' }: { code: string; classNam
   return <div className={className} dangerouslySetInnerHTML={{ __html: svg }} />
 }
 
-function CodeCard({ code }: { code: string }): React.JSX.Element {
+function CodeCard({ code }: { code: string }): React.JSX.Element | null {
+  const { finds } = useSettingsSearch()
+  if (!finds('Scan this with your iPhone', 'sync code qr camera phone')) return null
   return (
     <div className="sync-code">
       <SyncQr code={code} />
@@ -173,16 +178,4 @@ function ago(at: number): string {
   if (minutes < 60) return `${minutes} min ago`
   const hours = Math.round(minutes / 60)
   return hours < 24 ? `${hours} h ago` : `${Math.round(hours / 24)} d ago`
-}
-
-function Row({ label, hint, children }: { label: string; hint?: string; children?: React.ReactNode }): React.JSX.Element {
-  return (
-    <div className="settings-row">
-      <div className="settings-row-text">
-        <div className="settings-row-label">{label}</div>
-        {hint && <div className="settings-row-hint">{hint}</div>}
-      </div>
-      {children && <div className="settings-row-control">{children}</div>}
-    </div>
-  )
 }
