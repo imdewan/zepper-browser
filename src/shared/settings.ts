@@ -95,6 +95,10 @@ export interface Settings {
   keepEssentials: boolean
   /** Suggest closing tabs you haven't opened for this many days (0: never). */
   staleTabDays: number
+  /** Auto archive, as in Arc (off unless you turn it on): unpinned tabs you haven't opened in a while go to Archived Tabs. */
+  autoArchive: boolean
+  /** After how many hours unopened (12, as in Arc, a day, a week or 30 days). */
+  autoArchiveHours: number
   /** Apple Intelligence features (summaries, answers, translation, history by meaning, AI Tidy). */
   aiFeatures: boolean
   /** Offer to translate pages that aren't in your language (on-device). */
@@ -220,6 +224,8 @@ export const DEFAULT_SETTINGS: Settings = {
   restoreTabs: true,
   keepEssentials: true,
   staleTabDays: 3,
+  autoArchive: false,
+  autoArchiveHours: 12,
   aiFeatures: true,
   offerTranslation: true,
   translateTo: '',

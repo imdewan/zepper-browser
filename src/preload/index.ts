@@ -20,6 +20,7 @@ const api: ZepperApi = {
   searchSuggestions: (text: string) => ipcRenderer.invoke(IPC.searchSuggestions, text),
   history: (query: string) => ipcRenderer.invoke(IPC.history, query),
   historyMeaning: (query: string) => ipcRenderer.invoke(IPC.historyMeaning, query),
+  archived: (query: string) => ipcRenderer.invoke(IPC.archive, query),
   extensions: () => ipcRenderer.invoke(IPC.extensions),
   vault: (request) => ipcRenderer.invoke(IPC.vault, request),
   downloadIcon: (id) => ipcRenderer.invoke(IPC.downloadIcon, id),

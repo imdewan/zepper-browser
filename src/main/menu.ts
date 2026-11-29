@@ -265,6 +265,7 @@ export function buildMenu(hub: Hub): Menu {
           accelerator: sc('history'),
           click: run((browser) => browser.handle({ type: 'ui.openHistory' }))
         },
+        { label: 'Archived Tabs', click: run((browser) => browser.handle({ type: 'ui.openArchive' })) },
         {
           label: 'Downloads',
           accelerator: sc('downloads'),

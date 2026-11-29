@@ -1144,7 +1144,10 @@ export class Browser {
 
     this.applySettings(this.settings, null)
     this.disposers.push(this.settingsStore.onChange((next, prev) => this.applySettings(next, prev)))
-    const memorySaver = setInterval(() => this.saveMemory(), MEMORY_SAVER_CHECK_MS)
+    const memorySaver = setInterval(() => {
+      this.saveMemory()
+      this.autoArchive()
+    }, MEMORY_SAVER_CHECK_MS)
     this.disposers.push(() => clearInterval(memorySaver))
     // Tabs that were never opened (last time) still show their name and icon.
     for (const tab of this.tabs) this.fillTabMeta(tab)
@@ -2041,6 +2044,16 @@ export class Browser {
         this.setOverlayMode('full')
         this.overlay.webContents.focus()
         return this.emit({ type: 'history.open' }, 'overlay')
+      case 'ui.openArchive':
+        this.setOverlayMode('full')
+        this.overlay.webContents.focus()
+        return this.emit({ type: 'history.open', view: 'archive' }, 'overlay')
+      case 'archive.restore':
+        return this.restoreArchived(command.id)
+      case 'archive.remove':
+        return this.hub.archive.remove(command.id)
+      case 'archive.clear':
+        return this.hub.archive.clear()
       case 'history.remove':
         return this.profileData().history.remove(command.url)
       case 'history.clear':
@@ -2838,6 +2851,53 @@ export class Browser {
   }
 
   /**
+   * Auto archive (Settings › Tabs; off unless you turn it on), as in Arc: unpinned tabs you haven't
+   * opened for the time you chose close, into History's Archived Tabs, where opening one brings it back
+   * where it was. Tabs you're looking at, playing (or lately), in a call or floating, capturing, with
+   * DevTools open or holding typing that hasn't been sent stay. Private windows keep no archive.
+   */
+  private autoArchive(): void {
+    if (!this.settings.autoArchive || this.kind === 'private' || this.windowClosed) return
+    const hours = this.settings.autoArchiveHours > 0 ? this.settings.autoArchiveHours : 12
+    const before = Date.now() - hours * 3_600_000
+    const archiving = this.tabs.filter(
+      (tab) =>
+        tab.kind === 'normal' &&
+        tab.lastActiveAt < before &&
+        tab.id !== this.activeTabId &&
+        !this.attached.has(tab.id) &&
+        !this.splitOf(tab.id) &&
+        !(tab.loaded && this.keepsLoaded(tab, Infinity, true))
+    )
+    if (archiving.length === 0) return
+    const archivedAt = Date.now()
+    this.hub.archive.add(
+      archiving.map((tab) => ({ id: tab.id, url: tab.url, title: tab.title, favicon: tab.favicon, spaceId: tab.spaceId, archivedAt }))
+    )
+    for (const tab of archiving) this.removeTab(tab)
+    this.broadcast()
+    const span =
+      hours === 12 ? '12 hours' : hours === 24 ? 'a day' : hours === 168 ? 'a week' : hours === 720 ? '30 days' : `${hours} hours`
+    this.toast({
+      id: 'archived',
+      message: `Archived ${archiving.length} ${archiving.length === 1 ? 'tab' : 'tabs'}`,
+      description: `Not opened in ${span}`,
+      action: { label: 'Show', command: { type: 'ui.openArchive' } },
+      timeout: 6000
+    })
+  }
+
+  /** Opens an archived tab again, in its space if this window has it, and takes it out of the archive. */
+  private restoreArchived(id: string): void {
+    const entry = this.hub.archive.take(id)
+    if (!entry) return
+    const spaceId = entry.spaceId && this.space(entry.spaceId) ? entry.spaceId : this.activeSpaceId
+    const tab = makeTab({ kind: 'normal', url: entry.url, title: entry.title, favicon: entry.favicon, spaceId })
+    this.insertNormalTab(tab)
+    this.activateTab(tab.id)
+  }
+
+  /**
    * Tabs Memory Saver leaves alone, as Chrome does: pinned ones, ones playing (or lately), in a call or
    * floating, capturing, with DevTools open, or holding typing that hasn't been sent. On a timer (not
    * when memory is short, `urgent`), also ones you keep coming back to, ones allowed to send you
@@ -3510,6 +3570,9 @@ export class Browser {
       .filter(({ tabs }) => tabs.length > 0)
     if (ages.length) items.push({ type: 'separator' }, ...ages.map(({ span, tabs }) => item(`Close Tabs Not Opened in ${span}`, tabs)))
     if (unloaded.length) items.push({ type: 'separator' }, item('Close Unloaded Tabs', unloaded))
+    if (this.kind !== 'private') {
+      items.push({ type: 'separator' }, { label: 'Archived Tabs…', click: () => this.handle({ type: 'ui.openArchive' }) })
+    }
     this.popup(items, anchor)
   }
 

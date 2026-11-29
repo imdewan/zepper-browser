@@ -505,6 +505,26 @@ export function SettingsPanel({
                 <option value={0}>Never</option>
               </select>
             </Row>
+            <Row
+              label="Auto archive"
+              hint="Unpinned tabs you haven’t opened in a while close by themselves into Archived Tabs, in History, where you can open them again for 30 days. Tabs playing sound, in a call or with something typed stay."
+              keywords="archived close old tabs automatically"
+            >
+              <button className="panel-button" onClick={() => zepper.send({ type: 'ui.openArchive' })}>
+                Archived Tabs
+              </button>
+              <Toggle checked={settings.autoArchive} onChange={(autoArchive) => set({ autoArchive })} />
+            </Row>
+            {settings.autoArchive && (
+              <Row label="Archive tabs not opened in" keywords="auto archive">
+                <select value={settings.autoArchiveHours} onChange={(e) => set({ autoArchiveHours: Number(e.target.value) })}>
+                  <option value={12}>12 hours</option>
+                  <option value={24}>A day</option>
+                  <option value={168}>A week</option>
+                  <option value={720}>30 days</option>
+                </select>
+              </Row>
+            )}
             <Row label="After closing a tab, go to the most recently used tab" hint="Otherwise the tab next to it.">
               <Toggle checked={settings.closeSelectsRecent} onChange={(closeSelectsRecent) => set({ closeSelectsRecent })} />
             </Row>

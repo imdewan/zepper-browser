@@ -693,6 +693,12 @@ export type Command =
   | { type: 'settings.chooseDownloadFolder' }
   | { type: 'ui.downloads' }
   | { type: 'ui.openHistory' }
+  /** History's Archived Tabs (see auto archive in Settings › Tabs). */
+  | { type: 'ui.openArchive' }
+  /** Opens an archived tab again, where it was, and takes it out of the archive. */
+  | { type: 'archive.restore'; id: string }
+  | { type: 'archive.remove'; id: string }
+  | { type: 'archive.clear' }
   | { type: 'ui.openAbout' }
   | { type: 'extension.setEnabled'; id: string; enabled: boolean }
   | { type: 'extension.remove'; id: string }
@@ -789,7 +795,7 @@ export type UiEvent =
   /** A summary or answer about the page, as it streams in. */
   | { type: 'assistant.text'; requestId: string; text: string; done: boolean; error?: string }
   | { type: 'toast'; toast: ToastSpec }
-  | { type: 'history.open' }
+  | { type: 'history.open'; view?: 'history' | 'archive' }
   | { type: 'folder.startRename'; folderId: string }
   | { type: 'about.open'; info: AboutInfo }
   /** Show the downloads window (centred, like History). */
@@ -841,6 +847,8 @@ export interface ZepperApi {
   history(query: string): Promise<HistoryEntry[]>
   /** History pages that match what a query means (on-device), best first. */
   historyMeaning(query: string): Promise<HistoryEntry[]>
+  /** Archived tabs, newest first; with a query, those that match it. */
+  archived(query: string): Promise<ArchivedTab[]>
   /** Installed extensions (enabled and disabled). */
   extensions(): Promise<ExtensionInfo[]>
   /** Zepper's password manager, for Settings › Passwords. */
@@ -969,6 +977,17 @@ export interface HistoryEntry {
   lastVisit: number
 }
 
+/** A tab auto archive closed (Settings › Tabs), to open again from History's Archived Tabs. */
+export interface ArchivedTab {
+  id: string
+  url: string
+  title: string
+  favicon: string | null
+  /** The space it was in (it opens there again, if that space is still there). */
+  spaceId: string | null
+  archivedAt: number
+}
+
 export const IPC = {
   swipe: 'zepper:swipe',
   pipBack: 'zepper:pip-back',
@@ -981,6 +1000,7 @@ export const IPC = {
   extensions: 'zepper:extensions',
   history: 'zepper:history',
   historyMeaning: 'zepper:history-meaning',
+  archive: 'zepper:archive',
   vault: 'zepper:vault',
   downloadIcon: 'zepper:download-icon'
 } as const

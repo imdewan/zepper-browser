@@ -43,7 +43,7 @@ The **main process owns all state**. Renderers never change it directly:
 | `native.ts`, `hybrid.ts`, `cbor.ts`      | The credentials addon (`native/credentials`: Touch ID, Keychain reads, Bluetooth, macOS's passkeys), passkeys from phones, and CBOR                                                           |
 | `sync.ts`, `sync-model.ts`               | Zepper Sync: the main window's spaces, pins and folders, sealed (`shared/sync-protocol.ts`) and sent through the sync server (`shared/sync-relay.ts`, `sync-server/`); see [SYNC.md](SYNC.md) |
 | `persist.ts`, `settings-store.ts`        | Atomic, debounced JSON files under the user data folder                                                                                                                                       |
-| `load-progress.ts`                       | How far each page has loaded (its requests counted per session), for the bar above it                                                                                                         |
+| `archive.ts`, `load-progress.ts`         | Archived Tabs (auto archive's, `archive.json`), and how far each page has loaded (its requests counted per session) for the bar above it                                                      |
 | `devtools-server.ts`                     | Development-only debug endpoint (see below)                                                                                                                                                   |
 
 ### Windows

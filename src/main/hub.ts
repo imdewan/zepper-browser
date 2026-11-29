@@ -38,6 +38,7 @@ import { intelligence } from './ai'
 import { ZoomLevels } from './zoom'
 import { SECURE_DNS_SERVERS } from '@shared/settings'
 import { attachLoadProgress } from './load-progress'
+import { Archive } from './archive'
 import type { SettingsStore } from './settings-store'
 import { CertificateStore } from './site'
 import { PASSWORDS_CHANNEL, type PageMessage } from './autofill'
@@ -104,6 +105,8 @@ export class Hub {
   )
   /** What macOS lets Zepper use (camera, microphone, screen); checked when a window comes forward. */
   systemAccess: SystemAccess = { camera: 'ask', microphone: 'ask', screen: 'ask', location: 'ask' }
+  /** Tabs auto archive closed, shared by every window but private ones. */
+  readonly archive = new Archive()
   /** Every download, shared by all windows. */
   readonly downloads = new Downloads(() => {
     for (const browser of this.browsers) browser.refresh()
@@ -154,6 +157,10 @@ export class Hub {
     ipcMain.handle(IPC.history, (event, query: string) => {
       const browser = this.uiOwner(event.sender)
       return !browser || browser.kind === 'private' ? [] : browser.profileData().history.list(String(query ?? ''), 2000)
+    })
+    ipcMain.handle(IPC.archive, (event, query: string) => {
+      const browser = this.uiOwner(event.sender)
+      return !browser || browser.kind === 'private' ? [] : this.archive.list(String(query ?? ''))
     })
     ipcMain.handle(IPC.historyMeaning, async (event, query: string) => {
       const browser = this.uiOwner(event.sender)
@@ -454,6 +461,7 @@ export class Hub {
     this.zoom.flush()
     for (const data of this.services.profiles.open()) data.flush()
     this.downloads.flush()
+    this.archive.flush()
     this.services.settings.flush()
   }
 

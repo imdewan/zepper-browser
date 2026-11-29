@@ -1,5 +1,17 @@
 import { DEFAULT_SETTINGS } from '@shared/settings'
-import type { Command, HistoryEntry, Snapshot, Space, Suggestion, Tab, UiEvent, VaultReplies, VaultRequest, ZepperApi } from '@shared/types'
+import type {
+  ArchivedTab,
+  Command,
+  HistoryEntry,
+  Snapshot,
+  Space,
+  Suggestion,
+  Tab,
+  UiEvent,
+  VaultReplies,
+  VaultRequest,
+  ZepperApi
+} from '@shared/types'
 
 /**
  * The preload exposes `window.zepper` inside Electron. When the renderer is
@@ -247,6 +259,9 @@ function createMock(): ZepperApi {
       return []
     },
     async historyMeaning(): Promise<HistoryEntry[]> {
+      return []
+    },
+    async archived(): Promise<ArchivedTab[]> {
       return []
     },
     pathForFile(): string {

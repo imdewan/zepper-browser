@@ -67,6 +67,7 @@ export function Overlay(): React.JSX.Element | null {
   const quickViewId = useRef<number | null>(null)
   quickViewId.current = quickView?.id ?? null
   const [historyOpen, setHistoryOpen] = useState(false)
+  const [historyView, setHistoryView] = useState<'history' | 'archive'>('history')
   const [about, setAbout] = useState<AboutInfo | null>(null)
   const [downloadsOpen, setDownloadsOpen] = useState(false)
   const [creatingSpace, setCreatingSpace] = useState(false)
@@ -185,6 +186,7 @@ export function Overlay(): React.JSX.Element | null {
         setSettingsOpen(false)
         setDownloadsOpen(false)
         setAbout(null)
+        setHistoryView(event.view ?? 'history')
         setHistoryOpen(true)
       } else if (event.type === 'peek.show') {
         setPeek('shown')
@@ -389,7 +391,15 @@ export function Overlay(): React.JSX.Element | null {
           <QuickView key={`quick-view-${quickView.id}`} request={quickView} pageArea={pageArea(snapshot)} onClose={closeQuickView} />
         )}
         {historyOpen && (
-          <HistoryPanel key="history" meaning={snapshot.intelligence.embeddings} scope={snapshot.profileScope} onClose={closeHistory} />
+          <HistoryPanel
+            key="history"
+            meaning={snapshot.intelligence.embeddings}
+            scope={snapshot.profileScope}
+            view={historyView}
+            onView={setHistoryView}
+            autoArchive={snapshot.settings.autoArchive}
+            onClose={closeHistory}
+          />
         )}
         {about && <AboutPanel key="about" info={about} update={snapshot.update} onClose={closeAbout} />}
         {downloadsOpen && (

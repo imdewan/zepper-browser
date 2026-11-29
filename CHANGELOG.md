@@ -6,6 +6,7 @@ Notable changes to Zepper. The format follows [Keep a Changelog](https://keepach
 
 ### Added
 
+- **Auto archive** (Settings › Tabs, off unless you turn it on). Unpinned tabs you haven't opened in 12 hours (or a day, a week, 30 days) close by themselves into Archived Tabs, beside History, where opening one brings it back to its space for 30 days. Tabs playing sound, in a call or with something typed stay. The Clear menu and History › Archived Tabs open the list.
 - **Search in Settings.** A search field at the top of Settings' sidebar, ready to type in as Settings opens, finds settings in every section as you type: by their names, what they say and their choices ("dark" finds Theme, "netflix" Widevine, "french" Translate into), and shortcuts by their keys ("⌘T"). What it finds is listed under each section's name (which opens the section), with the words it found marked, and works right there; the sections it found nothing in are greyed. Esc clears it.
 
 ### Changed
