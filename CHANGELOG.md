@@ -4,6 +4,8 @@ Notable changes to Zepper. The format follows [Keep a Changelog](https://keepach
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-11-30
+
 ### Added
 
 - **Easels.** File › New Easel gives you a canvas of your own, pinned in your space: draw with a pen or highlighter, type, add rectangles, ellipses and arrows, and paste or drop images. Select, move and resize what's on it, undo and redo, and zoom (pinch or ⌘-scroll) and move around (two fingers, or Space and drag). A capture of part of a page (⇧⌘2) goes onto an easel with Add to Easel, and remembers where it came from: Refresh takes it again as the page is now, with the sign-ins it was taken with. Easels are saved as you go; right-click an easel's tab to delete it.
@@ -439,7 +441,8 @@ The first public version.
 - Now-playing card, automatic picture-in-picture and opt-in Widevine for protected video.
 - Print, Save Page As, Export as PDF, a PDF viewer, per-site zoom and the usual browser shortcuts.
 
-[Unreleased]: https://github.com/imdewan/zepper-browser/compare/v0.2.3...HEAD
+[Unreleased]: https://github.com/imdewan/zepper-browser/compare/v0.2.4...HEAD
+[0.2.4]: https://github.com/imdewan/zepper-browser/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/imdewan/zepper-browser/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/imdewan/zepper-browser/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/imdewan/zepper-browser/compare/v0.2.0...v0.2.1
