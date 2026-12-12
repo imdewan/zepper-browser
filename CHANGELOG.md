@@ -4,6 +4,27 @@ Notable changes to Zepper. The format follows [Keep a Changelog](https://keepach
 
 ## [Unreleased]
 
+## [0.2.5] - 2026-12-12
+
+### Changed
+
+- **Links to other apps say more.** The prompt to open an app ("claude.ai wants to open Claude") is centred over the page you clicked in, and clicking the page again shakes it instead of closing it. If you've blocked a site from opening an app, or nothing on your Mac opens the link, Zepper now says so. The lock's panel lists the apps you've decided about for a site, to change your answer.
+
+### Fixed
+
+- **A page that hands over to an app could get stuck**, as when signing in for a desktop app in the browser:
+  - A prompt left from one tab stayed on top of the next, where your first click only closed it. It now waits with its own tab.
+  - A prompt whose page had closed stayed on screen, and Allow did nothing. It now goes with its page, and Zepper opens the app itself once you allow it, even if the page has moved on.
+  - A prompt that came while the command bar or another prompt was open never showed. It now has its turn.
+  - A link that opened an app from a new tab left an empty tab and never asked. The page that opened it now asks, with no tab left behind.
+  - Pop-up windows couldn't open apps at all. They now ask, in the pop-up itself.
+  - Closing a prompt or panel while another window covered Zepper left the page not answering clicks until you came back to it.
+
+### Security
+
+- **Electron 45.5 (castLabs' build), with Chromium 156.0.8078.109:** the security fixes made to Chromium since 156.0.8078.75, and those Electron brought over early for V8, Skia, ANGLE, Dawn, PDFium and FFmpeg.
+- **Unpacking extensions from the Chrome Web Store** uses adm-zip 0.6.1, which fixes how it handled harmful zip files.
+
 ## [0.2.4] - 2026-11-30
 
 ### Added
@@ -441,7 +462,8 @@ The first public version.
 - Now-playing card, automatic picture-in-picture and opt-in Widevine for protected video.
 - Print, Save Page As, Export as PDF, a PDF viewer, per-site zoom and the usual browser shortcuts.
 
-[Unreleased]: https://github.com/imdewan/zepper-browser/compare/v0.2.4...HEAD
+[Unreleased]: https://github.com/imdewan/zepper-browser/compare/v0.2.5...HEAD
+[0.2.5]: https://github.com/imdewan/zepper-browser/compare/v0.2.4...v0.2.5
 [0.2.4]: https://github.com/imdewan/zepper-browser/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/imdewan/zepper-browser/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/imdewan/zepper-browser/compare/v0.2.1...v0.2.2
