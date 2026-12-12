@@ -1,6 +1,7 @@
 import { app, type Certificate, type Session } from 'electron'
 import { X509Certificate } from 'node:crypto'
 import type { CertificateChain, CertificateEntry, CertificateInfo, NameField, PermissionState, SiteDecisions } from '@shared/types'
+import { appLinkScheme } from '@shared/app-links'
 import { CrlSet } from './crlset'
 import { JsonFile } from './persist'
 
@@ -48,7 +49,7 @@ function decisionLabel(key: string): string {
   if (listed) return listed.label
   if (key.startsWith('openExternal:')) {
     const scheme = key.slice('openExternal:'.length)
-    const name = app.getApplicationNameForProtocol(`${scheme}://`).replace(/\.app$/, '')
+    const name = appNameFor(`${scheme}://`)
     return name ? `Opening ${name}` : `“${scheme}:” links`
   }
   const names: Record<string, string> = {
@@ -75,7 +76,7 @@ function hostOf(origin: string): string {
 export function settingKeys(permission: string, mediaTypes?: string[], externalURL?: string): string[] | null {
   if (permission === 'openExternal') {
     // Allowing one app (say, Zoom) doesn't allow every other app.
-    const scheme = schemeOf(externalURL)
+    const scheme = externalURL ? appLinkScheme(externalURL) : null
     return scheme ? [`openExternal:${scheme}`] : null
   }
   if (permission === 'media') {
@@ -85,9 +86,14 @@ export function settingKeys(permission: string, mediaTypes?: string[], externalU
   return PROMPT_LABELS[permission] ? [permission] : null
 }
 
+/** The app that opens a link ("Claude", "zoom.us"); empty when none does. */
+export function appNameFor(url: string): string {
+  return app.getApplicationNameForProtocol(url).replace(/\.app$/, '')
+}
+
 export function promptLabel(permission: string, keys: string[], externalURL?: string): string {
   if (permission === 'openExternal' && externalURL) {
-    const name = app.getApplicationNameForProtocol(externalURL).replace(/\.app$/, '')
+    const name = appNameFor(externalURL)
     return name ? `Open ${name}` : `Open “${schemeOf(externalURL)}:” links in another app`
   }
   if (permission === 'media') {
@@ -192,7 +198,13 @@ export class SitePermissions {
   }
 
   list(origin: string): { permission: string; label: string; state: PermissionState }[] {
-    return LISTED.map(({ key, label }) => ({ permission: key, label, state: this.get(origin, key) }))
+    // The apps you've decided about for this site come last (the rest ask when a link to one is clicked).
+    const apps = Object.keys(this.data[origin] ?? {}).filter((key) => key.startsWith('openExternal:'))
+    return [...LISTED, ...apps.map((key) => ({ key, label: decisionLabel(key) }))].map(({ key, label }) => ({
+      permission: key,
+      label,
+      state: this.get(origin, key)
+    }))
   }
 
   /** The permissions this site has been refused (pages see "denied" for these, "prompt" for the rest). */

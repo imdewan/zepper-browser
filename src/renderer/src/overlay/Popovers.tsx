@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { motion } from 'motion/react'
 import type { PopoverSpec, Snapshot, Space } from '@shared/types'
 import { zepper } from '../bridge'
@@ -35,6 +35,13 @@ interface PopoverProps {
 export function Popover({ popover, space, snapshot, pinnedExtensions, onClose }: PopoverProps): React.JSX.Element | null {
   // Page dialogs are modal for their tab: they handle Esc themselves (as "Cancel") and ignore outside clicks.
   const modal = popover.kind === 'jsDialog' || popover.kind === 'auth'
+  // A link to an app: clicking the page again (the same button, likely) shakes the card instead of closing it.
+  const forApp = popover.kind === 'permission' && !!popover.prompt.app
+  const card = useRef<HTMLDivElement>(null)
+  const onOutside = (): void => {
+    if (!forApp) return onClose()
+    card.current?.animate([{ translate: '0' }, { translate: '-6px' }, { translate: '6px' }, { translate: '-3px' }, { translate: '0' }], 260)
+  }
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'Escape' && !modal) onClose()
@@ -54,7 +61,7 @@ export function Popover({ popover, space, snapshot, pinnedExtensions, onClose }:
   const above = popover.kind === 'extensions' && anchor.y > window.innerHeight / 2
   const width = popover.kind === 'spaces' ? Math.max(250, anchor.width) : (POPOVER_WIDTHS[popover.kind] ?? 300)
   // Portrait Mode's panel hangs centred under its button in the developer bar.
-  const centred = popover.kind === 'portrait'
+  const centred = popover.kind === 'portrait' || forApp
   const left = beside
     ? Math.min(anchor.x + anchor.width + 12, window.innerWidth - width - 12)
     : Math.min(
@@ -74,8 +81,9 @@ export function Popover({ popover, space, snapshot, pinnedExtensions, onClose }:
         }
 
   return (
-    <div className={cx('popover-backdrop', modal && 'modal')} onMouseDown={(e) => !modal && e.target === e.currentTarget && onClose()}>
+    <div className={cx('popover-backdrop', modal && 'modal')} onMouseDown={(e) => !modal && e.target === e.currentTarget && onOutside()}>
       <motion.div
+        ref={card}
         className={cx('popover', `popover-${popover.kind}`)}
         style={position}
         initial={beside ? { opacity: 0, scale: 0.96, x: -6 } : { opacity: 0, scale: 0.97, y: above ? 6 : -6 }}
@@ -119,7 +127,7 @@ export function Popover({ popover, space, snapshot, pinnedExtensions, onClose }:
         )}
         {popover.kind === 'siteInfo' && <SiteInfoPanel info={popover.info} onClose={onClose} />}
         {popover.kind === 'portrait' && <PortraitPanel popover={popover} onClose={onClose} />}
-        {popover.kind === 'permission' && <PermissionPanel prompt={popover.prompt} onDone={onClose} />}
+        {popover.kind === 'permission' && <PermissionPanel key={popover.prompt.id} prompt={popover.prompt} onDone={onClose} />}
         {popover.kind === 'extensions' && <ExtensionsPanel pinned={pinnedExtensions} anchor={anchor} onClose={onClose} />}
         {popover.kind === 'spaces' && snapshot && <SpacesPicker snapshot={snapshot} onClose={onClose} />}
         {popover.kind === 'widevine' && <WidevinePrompt host={popover.host} restart={popover.restart} onDone={onClose} />}

@@ -106,7 +106,8 @@ import { AutofillController, type PageMessage } from './autofill'
 import { startDebugServer } from './devtools-server'
 import { JsonFile } from './persist'
 import { parse as parseDomain } from 'tldts-experimental'
-import { SitePermissions, originOf, promptLabel, settingKeys } from './site'
+import { SitePermissions, appNameFor, originOf, promptLabel, settingKeys } from './site'
+import { appLinkScheme } from '@shared/app-links'
 import { DEFAULT_PROFILE, type ProfileData } from './profiles'
 import { developerHost, isDeveloping, toggleDeveloperHost } from './developer'
 import { fillReader, readArticle, readerPage, type Article } from './reader'
@@ -206,6 +207,11 @@ interface PendingPrompt extends PermissionPrompt {
   /** The page that asked; its prompts go when it does. */
   webContentsId: number
   callback: (granted: boolean) => void
+}
+
+/** Why a link to another app went nowhere. */
+function noAppFor(url: string): string {
+  return `Nothing on this ${process.platform === 'darwin' ? 'Mac' : 'computer'} opens “${appLinkScheme(url)}:” links. The app may need installing.`
 }
 
 /** A getDisplayMedia request waiting on the picker. */
@@ -696,6 +702,8 @@ export class Browser {
   private share: PendingShare | null = null
   private shareSeq = 0
   private showingPrompt: number | null = null
+  /** Popup windows asking, in a sheet, to open another app. */
+  private readonly askingPopups = new Set<BrowserWindow>()
   private lastFindText = ''
   private peeking = false
   /** Whether the traffic lights are showing (placeTrafficLights moves them with the sidebar). */
@@ -1265,6 +1273,13 @@ export class Browser {
   ): void {
     const permissions = this.permissionsOf(wc.session)
     if (permissions.isAlwaysAllowed(permission)) return callback(true)
+    if (permission === 'openExternal') {
+      // Zepper asks and opens the app itself (requestAppLink).
+      callback(false)
+      const url = 'externalURL' in details ? details.externalURL : undefined
+      if (url) this.requestAppLink(wc, url, details.requestingUrl)
+      return
+    }
     // A prompt for a popup would show in the window behind it; popups don't get permissions.
     if (this.popupWindow(wc.id) || this.callWindow(wc.id)?.page === wc) return callback(false)
     // Sharing your screen asks here first (since Electron 45). As in Chrome, Zepper's picker, which comes
@@ -1273,23 +1288,23 @@ export class Browser {
       return callback(permissions.get(originOf(details.requestingUrl ?? wc.getURL()), 'display-capture') !== 'block')
     }
     const mediaTypes = 'mediaTypes' in details ? (details.mediaTypes as string[] | undefined) : undefined
-    const externalURL = 'externalURL' in details ? details.externalURL : undefined
-    const keys = settingKeys(permission, mediaTypes, externalURL)
+    const keys = settingKeys(permission, mediaTypes)
     if (!keys) return callback(false)
     const origin = originOf(details.requestingUrl ?? wc.getURL())
     const states = keys.map((k) => permissions.get(origin, k))
     if (states.includes('block')) return callback(false)
     if (states.every((s) => s === 'allow')) return this.grant(keys, callback)
+    this.ask(wc, { origin, label: promptLabel(permission, keys), keys, permissions, callback })
+  }
+
+  /** Queues a permission prompt for a page, shown when its tab is the one you're on. */
+  private ask(wc: WebContents, prompt: Pick<PendingPrompt, 'origin' | 'label' | 'app' | 'keys' | 'permissions' | 'callback'>): void {
     this.prompts.push({
+      ...prompt,
       id: ++this.promptSeq,
-      origin,
-      host: safeHost(origin) || origin,
-      label: promptLabel(permission, keys, externalURL),
-      keys,
-      permissions,
+      host: safeHost(prompt.origin) || prompt.origin,
       tabId: this.tabByWebContents.get(wc.id),
-      webContentsId: wc.id,
-      callback
+      webContentsId: wc.id
     })
     // Once per page (not per round of prompts, which would pile listeners up on sites that keep asking).
     if (!this.promptWatched.has(wc)) {
@@ -1298,6 +1313,98 @@ export class Browser {
       wc.once('destroyed', () => this.dropPrompts((p) => p.webContentsId === id))
     }
     this.showNextPrompt()
+  }
+
+  /**
+   * A page sends you to another app (a claude:, zoommtg: or mailto: link): asks first, unless you've
+   * decided for this site and that app. Once allowed, Zepper opens the app itself instead of answering
+   * Chromium's request, which ends with the page: sign-in pages often move on as they hand over.
+   */
+  private requestAppLink(asking: WebContents, url: string, requestingUrl?: string): void {
+    const keys = settingKeys('openExternal', undefined, url)
+    if (!keys) return
+    let wc = asking
+    let from = requestingUrl || asking.getURL()
+    // A tab opened only to get to the app has nothing to show: it goes, and the page that opened it asks.
+    const blank = this.tab(this.tabByWebContents.get(asking.id))
+    const closeBlank = (): void => {
+      if (blank && this.tabs.includes(blank) && !asking.isDestroyed() && !asking.getURL()) this.removeTab(blank)
+    }
+    const opener = blank && !asking.getURL() ? this.views.get(this.openers.get(blank.id) ?? '')?.webContents : undefined
+    if (opener && !opener.isDestroyed()) {
+      wc = opener
+      from = opener.getURL()
+      setImmediate(closeBlank)
+    } else if (blank && !from) from = blank.url
+    const popup = this.popupWindow(wc.id)
+    if (popup && !wc.getURL()) from = this.views.get(this.popups.get(popup) ?? '')?.webContents.getURL() ?? from
+    const origin = originOf(from)
+    const host = safeHost(origin) || origin
+    const permissions = this.permissionsOf(wc.session)
+    const name = appNameFor(url)
+    const open = (granted: boolean): void => {
+      if (!granted) return
+      this.openApp(url, name)
+      // A tab another app opened for a page that only sent you on has done its work too.
+      closeBlank()
+    }
+    const state = permissions.get(origin, keys[0])
+    if (state === 'allow') return open(true)
+    const tabId = this.tabByWebContents.get(wc.id)
+    const inView = !!popup || (!!tabId && (tabId === this.activeTabId || this.attached.has(tabId)))
+    if (state === 'block') {
+      // Said out loud, or the link would look broken.
+      if (!inView) return
+      return this.toast({
+        id: 'app-link',
+        message: name ? `Blocked from opening ${name}` : 'Blocked from opening an app',
+        description: `You chose Block for ${host}. Allow it, then try the link again.`,
+        action: { label: 'Allow', command: { type: 'site.setPermission', origin, permission: keys[0], state: 'allow' } },
+        timeout: 8000
+      })
+    }
+    if (process.platform === 'darwin' && !name) {
+      if (inView) this.toast({ id: 'app-link', message: 'No app for this link', description: noAppFor(url), timeout: 6000 })
+      return
+    }
+    // A prompt would show in the window behind a popup, so the popup asks itself, in a sheet.
+    if (popup) {
+      if (this.askingPopups.has(popup)) return
+      this.askingPopups.add(popup)
+      void dialog
+        .showMessageBox(popup, {
+          message: `${host} wants to ${name ? `open ${name}` : `open “${appLinkScheme(url)}:” links in another app`}`,
+          buttons: ['Allow', 'Not Now'],
+          defaultId: 0,
+          cancelId: 1
+        })
+        .then(({ response }) => {
+          if (response !== 0) return
+          permissions.set(origin, keys[0], 'allow')
+          open(true)
+        })
+        .finally(() => this.askingPopups.delete(popup))
+      return
+    }
+    if (this.callWindow(wc.id)) return
+    // The same page asking again (clicked twice, or a page that retries): one prompt, for its latest link.
+    const waiting = this.prompts.find((p) => p.app && p.webContentsId === wc.id && p.origin === origin && p.keys[0] === keys[0])
+    if (waiting) {
+      waiting.callback = open
+      return this.showNextPrompt()
+    }
+    this.ask(wc, { origin, label: promptLabel('openExternal', keys, url), app: true, keys, permissions, callback: open })
+  }
+
+  private openApp(url: string, name: string): void {
+    shell.openExternal(url).catch(() => {
+      this.toast({
+        id: 'app-link',
+        message: name ? `Couldn’t open ${name}` : 'No app for this link',
+        description: noAppFor(url),
+        timeout: 6000
+      })
+    })
   }
 
   /**
@@ -1475,6 +1582,10 @@ export class Browser {
     wc.on('did-create-window', (child) => this.adoptPopup(child, openerId))
     wc.setWindowOpenHandler((details) => {
       if (this.blocksPopup(wc)) return { action: 'deny' }
+      if (appLinkScheme(details.url)) {
+        this.requestAppLink(wc, details.url)
+        return { action: 'deny' }
+      }
       if (details.disposition === 'new-window' && details.features) {
         return {
           action: 'allow',
@@ -1884,7 +1995,7 @@ export class Browser {
       case 'ui.openPalette':
         return this.openPalette(command.mode)
       case 'ui.closePalette':
-        return this.closePalette(command.refocus)
+        return this.closePalette(command.refocus, command.heard)
       case 'ui.overlayCorner':
         this.cornerSize = {
           width: Math.max(1, Math.min(CORNER_REGION.width, Math.round(command.width))),
@@ -2347,6 +2458,7 @@ export class Browser {
     if (!this.paletteOpen && this.overlayMode !== 'full') view.webContents.focus()
     this.extensions?.apiFor(view.webContents.session)?.selectTab(view.webContents)
     this.broadcast()
+    this.keepPromptWithItsTab()
     this.showNextPrompt()
     this.showNextDialog()
     // Back on a tab whose video Chromium's picture-in-picture took: bring it back into the page.
@@ -2514,6 +2626,7 @@ export class Browser {
     const space = this.space(this.activeSpaceId)
     if (space) space.lastTabId = null
     this.broadcast()
+    this.keepPromptWithItsTab()
   }
 
   /** Next tab after closing or unloading the active one: opener, then most recently used. */
@@ -5192,6 +5305,8 @@ export class Browser {
       update({ favicon })
     })
     on('did-navigate', (_event, url) => {
+      // What the last page asked for goes with it (a link to an app stands: pages move on as they hand over).
+      this.dropPrompts((p) => p.webContentsId === wc.id && !p.app)
       const failed = this.errorPages.get(url)
       if (failed) {
         // Zepper's error page stands in for the address that failed: the tab keeps that address
@@ -5347,8 +5462,14 @@ export class Browser {
       if (USER_INPUT.has(input.type)) this.lastInput.set(wcId, Date.now())
     })
     on('did-create-window', (win) => this.adoptPopup(win, tabId))
+    // Chromium doesn't ask for a new tab that's sent straight to an app (a sign-in page's redirect, say).
+    const toApp = (details: { url: string; isMainFrame: boolean }): void => {
+      if (details.isMainFrame && !wc.getURL() && appLinkScheme(details.url)) this.requestAppLink(wc, details.url)
+    }
+    on('did-redirect-navigation', toApp)
     // A page (or frame) that goes elsewhere leaves its camera, microphone and screen behind.
     on('did-start-navigation', (details) => {
+      toApp(details)
       if (details.isMainFrame && !details.isSameDocument) {
         this.clearCapture(tabId)
         this.updatedInBackground.delete(tabId)
@@ -5472,6 +5593,11 @@ export class Browser {
           timeout: 6000
         })
       }
+      return { action: 'deny' }
+    }
+    // A link to another app needs no tab or window of its own.
+    if (openerContents && appLinkScheme(details.url)) {
+      this.requestAppLink(openerContents, details.url)
       return { action: 'deny' }
     }
     // Real popups (OAuth, payment flows) keep their own window so window.opener keeps working.
@@ -5802,9 +5928,11 @@ export class Browser {
     this.emit({ type: 'palette.open', mode, currentUrl: current?.url ?? null }, 'overlay')
   }
 
-  private closePalette(refocus: boolean): void {
+  private closePalette(refocus: boolean, heard?: number): void {
     this.paletteOpen = false
     this.broadcast()
+    // The overlay closed something else as a permission prompt was on its way there: that one still stands.
+    if (this.showingPrompt !== null && heard !== undefined && heard < this.showingPrompt) return
     if (this.showingPrompt !== null) {
       // Dismissing a permission prompt without answering denies it for now.
       const id = this.showingPrompt
@@ -5815,6 +5943,8 @@ export class Browser {
         prompt.callback(false)
       }
     }
+    // One that came while the command bar or another prompt was open gets its turn.
+    if (this.prompts.length > 0) setTimeout(() => this.showNextPrompt(), 200)
     if (this.showingDialog !== null) {
       // A page dialog was covered (command bar, settings…) before it was answered; the page is
       // still waiting, so it comes back.
@@ -6590,16 +6720,30 @@ export class Browser {
 
   /** Shows the oldest pending permission prompt that belongs to the active tab. */
   private showNextPrompt(): void {
-    if (this.showingPrompt !== null || this.showingDialog !== null || this.paletteOpen) return
+    if (this.windowClosed || this.showingPrompt !== null || this.showingDialog !== null || this.paletteOpen) return
     const prompt = this.prompts.find((p) => !p.tabId || p.tabId === this.activeTabId)
     if (!prompt) return
     this.showingPrompt = prompt.id
     const bounds = this.contentBounds()
-    const anchor = { x: bounds.x + 4, y: bounds.y, width: 0, height: 0 }
+    // One about a link you clicked is centred over the page, where you're looking.
+    const anchor = prompt.app ? { ...bounds, height: 0 } : { x: bounds.x + 4, y: bounds.y, width: 0, height: 0 }
     // Only what the prompt shows: the rest (its profile's permissions, the callback) can't be sent to the
     // overlay, and the whole message would be dropped.
-    const { id, origin, host, label } = prompt
-    this.handle({ type: 'ui.openPopover', popover: { kind: 'permission', anchor, prompt: { id, origin, host, label } } })
+    const { id, origin, host, label, app: forApp } = prompt
+    this.handle({ type: 'ui.openPopover', popover: { kind: 'permission', anchor, prompt: { id, origin, host, label, app: forApp } } })
+  }
+
+  /** The prompt on screen is another tab's (you switched, or one opened over it): it waits there instead. */
+  private keepPromptWithItsTab(): void {
+    const prompt = this.prompts.find((p) => p.id === this.showingPrompt)
+    if (prompt?.tabId && prompt.tabId !== this.activeTabId) this.withdrawPrompt()
+  }
+
+  private withdrawPrompt(): void {
+    if (this.showingPrompt === null) return
+    this.emit({ type: 'prompt.withdraw', id: this.showingPrompt }, 'overlay')
+    this.showingPrompt = null
+    if (!this.paletteOpen) this.activeWebContents()?.focus()
   }
 
   /**
@@ -6638,11 +6782,12 @@ export class Browser {
     )
     const answer = (granted: boolean): void => {
       prompt.callback(granted)
-      for (const other of covered) other.callback(granted)
+      // Not another tab's link to the same app: opening them all at once isn't what you answered.
+      for (const other of covered) other.callback(granted && !other.app)
     }
     if (allow) this.grant(prompt.keys, answer)
     else answer(false)
-    this.prompts = this.prompts.filter((p) => !(p.origin === prompt.origin && p.keys.every((k) => prompt.keys.includes(k))))
+    this.prompts = this.prompts.filter((p) => !covered.includes(p))
     setTimeout(() => {
       this.showNextPrompt()
       this.showNextDialog()
@@ -6769,8 +6914,14 @@ export class Browser {
   }
 
   private dropPrompts(match: (prompt: PendingPrompt) => boolean): void {
-    for (const prompt of this.prompts.filter(match)) prompt.callback(false)
-    this.prompts = this.prompts.filter((p) => !match(p))
+    const dropped = this.prompts.filter(match)
+    if (dropped.length === 0) return
+    this.prompts = this.prompts.filter((p) => !dropped.includes(p))
+    for (const prompt of dropped) prompt.callback(false)
+    // Its card too: nothing would come of answering it.
+    if (!dropped.some((p) => p.id === this.showingPrompt) || this.windowClosed || this.win.isDestroyed()) return
+    this.withdrawPrompt()
+    setTimeout(() => this.showNextPrompt(), 200)
   }
 
   openFind(): void {

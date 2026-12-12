@@ -24,6 +24,7 @@ What Zepper does today, by area. See [ARCHITECTURE.md](ARCHITECTURE.md) for how 
 - New windows (⌘N) open with all your spaces (their sign-ins and Essentials, not their pinned or open tabs), starting on the one you're in, at your window's size; or empty, if you prefer (Settings → General)
 - New windows (⌘N) open on the space you're in, with no tabs, at your window's size
 - Default browser: links and files opened from other apps open in Zepper (Settings → General)
+- Links to other apps (Zoom, Mail, a desktop app's sign-in) ask first, per site and app, then open the app; new tabs and pop-ups made only to reach an app don't stay behind
 - **Print preview** (⌘P, or a page's own Print button), as in Chrome: the page as it will print, to Save as PDF or a printer on your Mac, with pages, copies, layout, colour, paper size, margins, scale, headers and footers, and background graphics. Your choices are kept for next time (pages and copies start over), a page that sets its own paper size prints on it, and Save as PDF names the file after the page's title. Print Using System Dialog (⌥⌘P) opens the Mac's own
 - Save Page As (⇧⌘S), Export as PDF, Open File (⌘O), View Source (⌥⌘U), and Chromium's PDF viewer
 - **Reader Mode** (⌥⌘R, or ⋯ in the address pill): the article on its own, found as Firefox's Reader View finds it, in a clean page with text size and light, sepia or dark (kept for the next one). Done, or Back, returns to the page

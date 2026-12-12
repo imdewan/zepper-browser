@@ -40,6 +40,15 @@ import { QuickView, type QuickViewRequest } from './QuickView'
 import { Toasts } from './Toasts'
 import { cx, setViewOffsetX } from '../util'
 
+/** The longest a panel takes to close (its animation is done well before). */
+const EXIT_LIMIT_MS = 1000
+
+/** The last permission prompt main sent, so closing something else isn't taken as closing one still on its way. */
+let heardPrompt = 0
+
+/** Tells main that something here closed, and that the page has the keyboard again. */
+const sayClosed = (): void => zepper.send({ type: 'ui.closePalette', refocus: true, heard: heardPrompt })
+
 /**
  * The transparent view stacked above web content. It tells the main process
  * how much of the window it needs: everything while the palette or a popover
@@ -94,8 +103,12 @@ export function Overlay(): React.JSX.Element | null {
       } else if (event.type === 'toast') {
         setToasts((list) => [...list.filter((t) => t.id !== event.toast.id), event.toast])
       } else if (event.type === 'popover.open') {
+        if (event.popover.kind === 'permission') heardPrompt = event.popover.prompt.id
         setPalette(null)
         setPopover(event.popover)
+      } else if (event.type === 'prompt.withdraw') {
+        if (event.id === heardPrompt) setExiting(true)
+        setPopover((p) => (p?.kind === 'permission' && p.prompt.id === event.id ? null : p))
       } else if (event.type === 'find.open') {
         setFind((f) => ({ key: Date.now(), result: f?.result ?? { active: 0, matches: 0 } }))
       } else if (event.type === 'find.result') {
@@ -155,14 +168,14 @@ export function Overlay(): React.JSX.Element | null {
           setTimeout(() => {
             if (quickViewId.current !== event.id) return
             setQuickView(null)
-            zepper.send({ type: 'ui.closePalette', refocus: true })
+            sayClosed()
           }, QUICK_VIEW_EXPAND_MS)
           return
         }
         // Closed (in the card, in the page with Esc, or its tab went): the card shrinks back to its link.
         setExiting(true)
         setQuickView(null)
-        zepper.send({ type: 'ui.closePalette', refocus: true })
+        sayClosed()
       } else if (event.type === 'space.startCreate') {
         setPalette(null)
         setPopover(null)
@@ -207,10 +220,18 @@ export function Overlay(): React.JSX.Element | null {
         setDownloadsOpen(false)
         setCreatingSpace(false)
         setPeek((p) => (p ? 'exiting' : p))
-        zepper.send({ type: 'ui.closePalette', refocus: true })
+        sayClosed()
       }
     }, [])
   )
+
+  // The closing animation ends it, but draws nothing while the window is covered (the app you just allowed
+  // came to the front): without a limit, an overlay with nothing on it would go on taking the page's clicks.
+  useEffect(() => {
+    if (!exiting) return
+    const timer = setTimeout(() => setExiting(false), EXIT_LIMIT_MS)
+    return () => clearTimeout(timer)
+  }, [exiting])
 
   const wantsFull =
     capture !== null ||
@@ -262,34 +283,34 @@ export function Overlay(): React.JSX.Element | null {
   const closePalette = useCallback(() => {
     setExiting(true)
     setPalette(null)
-    zepper.send({ type: 'ui.closePalette', refocus: true })
+    sayClosed()
   }, [])
   const closeFind = useCallback(() => {
     setFind(null)
     zepper.send({ type: 'find.stop' })
-    zepper.send({ type: 'ui.closePalette', refocus: true })
+    sayClosed()
   }, [])
   const closeCreate = useCallback(() => {
     setExiting(true)
     setCreatingSpace(false)
-    zepper.send({ type: 'ui.closePalette', refocus: true })
+    sayClosed()
   }, [])
   const closeSettings = useCallback(() => {
     setExiting(true)
     setSettingsOpen(false)
-    zepper.send({ type: 'ui.closePalette', refocus: true })
+    sayClosed()
   }, [])
   const answerShare = useCallback((id: number, sourceId: string | null, audio: boolean) => {
     zepper.send({ type: 'share.choose', id, sourceId, audio })
     setExiting(true)
     setShare(null)
-    zepper.send({ type: 'ui.closePalette', refocus: true })
+    sayClosed()
   }, [])
   const closePrint = useCallback(() => {
     if (printId.current !== null) zepper.send({ type: 'print.cancel', id: printId.current })
     setExiting(true)
     setPrint(null)
-    zepper.send({ type: 'ui.closePalette', refocus: true })
+    sayClosed()
   }, [])
   // Something else opening over print preview (the command bar, settings…) ends it: its preview would sit on top.
   const othersOpen =
@@ -320,27 +341,27 @@ export function Overlay(): React.JSX.Element | null {
   const closeOnboarding = useCallback(() => {
     setExiting(true)
     setOnboardingOpen(false)
-    zepper.send({ type: 'ui.closePalette', refocus: true })
+    sayClosed()
   }, [])
   const closeDownloads = useCallback(() => {
     setExiting(true)
     setDownloadsOpen(false)
-    zepper.send({ type: 'ui.closePalette', refocus: true })
+    sayClosed()
   }, [])
   const closeAbout = useCallback(() => {
     setExiting(true)
     setAbout(null)
-    zepper.send({ type: 'ui.closePalette', refocus: true })
+    sayClosed()
   }, [])
   const closeHistory = useCallback(() => {
     setExiting(true)
     setHistoryOpen(false)
-    zepper.send({ type: 'ui.closePalette', refocus: true })
+    sayClosed()
   }, [])
   const closePopover = useCallback(() => {
     setExiting(true)
     setPopover(null)
-    zepper.send({ type: 'ui.closePalette', refocus: true })
+    sayClosed()
   }, [])
 
   if (!snapshot) return null

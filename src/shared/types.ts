@@ -389,6 +389,8 @@ export interface PermissionPrompt {
   host: string
   /** Human readable, e.g. "Use your camera and microphone". */
   label: string
+  /** A link to another app: it's centred over the page you clicked in, and only goes when you answer or close it. */
+  app?: boolean
 }
 
 export type PopoverSpec =
@@ -575,7 +577,8 @@ export type Command =
   | { type: 'space.clearMenu'; spaceId: string; anchor: Rect }
   | { type: 'ui.setSidebarWidth'; width: number }
   | { type: 'ui.openPalette'; mode: 'new' | 'current' | 'split' }
-  | { type: 'ui.closePalette'; refocus: boolean }
+  /** The overlay closed something; `heard` is the last permission prompt it was sent, if any. */
+  | { type: 'ui.closePalette'; refocus: boolean; heard?: number }
   | { type: 'ui.overlayMode'; mode: OverlayMode }
   | { type: 'ui.openPopover'; popover: PopoverSpec }
   | { type: 'ui.copyUrl'; markdown?: boolean }
@@ -851,6 +854,8 @@ export type UiEvent =
   /** The pointer went from there off the card: it leaves, as when the pointer leaves it. */
   | { type: 'peek.leave' }
   | { type: 'overlay.dismiss' }
+  /** A permission prompt leaves the screen without an answer: you went to another tab, or its page is gone. */
+  | { type: 'prompt.withdraw'; id: number }
 
 export interface ZepperApi {
   platform: string

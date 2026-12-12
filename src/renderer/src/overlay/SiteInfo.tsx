@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import type { CertificateChain, PermissionPrompt, PermissionState, SiteInfo } from '@shared/types'
 import { zepper } from '../bridge'
@@ -430,13 +430,9 @@ export function WidevinePrompt({ host, restart, onDone }: { host: string; restar
 
 export function PermissionPanel({ prompt, onDone }: { prompt: PermissionPrompt; onDone: () => void }): React.JSX.Element {
   // A prompt can appear mid-click or mid-keystroke; it ignores input until it has been seen.
-  const [armed, setArmed] = useState(false)
-  useEffect(() => {
-    const timer = setTimeout(() => setArmed(true), 500)
-    return () => clearTimeout(timer)
-  }, [])
+  const [shownAt] = useState(() => performance.now())
   const respond = (allow: boolean): void => {
-    if (!armed) return
+    if (performance.now() - shownAt < 500) return
     zepper.send({ type: 'permission.respond', id: prompt.id, allow })
     onDone()
   }
