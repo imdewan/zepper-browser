@@ -121,6 +121,7 @@ import { BROWSING_PARTITION } from './extensions'
 import { tidyGroups } from './tidy'
 import { AiError, intelligence } from './ai'
 import { resolveInput, searchEngineName, searchUrl, setSearchEngine, stripHash, stripTracking } from './url'
+import { looksLikeUrl, textFragmentUrl } from './url-input'
 import { nextZoom } from './zoom'
 import { watchLoadProgress } from './load-progress'
 import { applyChanges, toRecords, type Change, type SharedRecord } from './sync-model'
@@ -207,6 +208,33 @@ interface PendingPrompt extends PermissionPrompt {
   /** The page that asked; its prompts go when it does. */
   webContentsId: number
   callback: (granted: boolean) => void
+}
+
+/** macOS's Share menu (Messages, Mail, AirDrop, Notes…) for what was right-clicked; nothing elsewhere. */
+function shareItems(sharingItem: Electron.SharingItem): MenuItemConstructorOptions[] {
+  return process.platform === 'darwin' ? [{ role: 'shareMenu', sharingItem }] : []
+}
+
+/** macOS's Speech menu, to have text read aloud. */
+function speechItems(): MenuItemConstructorOptions[] {
+  return process.platform === 'darwin' ? [{ label: 'Speech', submenu: [{ role: 'startSpeaking' }, { role: 'stopSpeaking' }] }] : []
+}
+
+/**
+ * Loop, Show Controls and Picture in Picture on the player you right-clicked (at x, y in the page, or
+ * the frame's only player when x is -1), as Chrome has them.
+ */
+function mediaActionScript(action: 'loop' | 'controls' | 'pip', x: number, y: number): string {
+  return `(() => {
+  const all = [...document.querySelectorAll('video, audio')]
+  const media = (${x} >= 0 && document.elementsFromPoint(${x}, ${y}).find((el) => el instanceof HTMLMediaElement)) || (all.length === 1 ? all[0] : all.find((el) => !el.paused))
+  if (!media) return false
+  if (${JSON.stringify(action)} === 'loop') media.loop = !media.loop
+  else if (${JSON.stringify(action)} === 'controls') media.controls = !media.controls
+  else if (document.pictureInPictureElement === media) void document.exitPictureInPicture()
+  else void media.requestPictureInPicture?.()
+  return true
+})()`
 }
 
 /** Why a link to another app went nowhere. */
@@ -7380,6 +7408,8 @@ export class Browser {
         { type: 'separator' },
         { label: 'Save Link As…', click: () => this.saveAs(wc, params.linkURL) },
         { label: 'Copy Link', click: () => clipboard.writeText(stripTracking(params.linkURL)) },
+        ...(params.linkText.trim() ? [{ label: 'Copy Link Text', click: () => clipboard.writeText(params.linkText.trim()) }] : []),
+        ...shareItems({ urls: [stripTracking(params.linkURL)] }),
         { type: 'separator' }
       )
     }
@@ -7389,7 +7419,43 @@ export class Browser {
         { label: 'Copy Image', click: () => wc.copyImageAt(params.x, params.y) },
         { label: 'Copy Image Address', click: () => clipboard.writeText(params.srcURL) },
         { label: 'Save Image As…', click: () => this.saveAs(wc, params.srcURL) },
+        // Google Lens finds where else it's from, what's in it, and its text.
+        ...(/^https?:/i.test(params.srcURL)
+          ? [
+              {
+                label: 'Search Image with Google Lens',
+                click: () =>
+                  this.openTab(`https://lens.google.com/uploadbyurl?url=${encodeURIComponent(params.srcURL)}`, { afterTabId: tabId })
+              }
+            ]
+          : []),
+        ...shareItems({ urls: [params.srcURL] }),
         { type: 'separator' }
+      )
+    }
+    if (params.mediaType === 'video' || params.mediaType === 'audio') {
+      // What Chrome offers on a player: the page's own element, found where you clicked.
+      const flags = params.mediaFlags
+      const media = (action: 'loop' | 'controls' | 'pip'): void => {
+        const frame = params.frame && !params.frame.isDestroyed() ? params.frame : wc.mainFrame
+        const isMain = frame === wc.mainFrame
+        void frame.executeJavaScript(mediaActionScript(action, isMain ? params.x : -1, isMain ? params.y : -1), true).catch(() => {})
+      }
+      items.push(
+        ...(flags.canLoop ? [{ label: 'Loop', type: 'checkbox' as const, checked: flags.isLooping, click: () => media('loop') }] : []),
+        ...(flags.canToggleControls
+          ? [{ label: 'Show Controls', type: 'checkbox' as const, checked: flags.isControlsVisible, click: () => media('controls') }]
+          : []),
+        ...(params.mediaType === 'video' && flags.canShowPictureInPicture
+          ? [
+              {
+                label: 'Picture in Picture',
+                type: 'checkbox' as const,
+                checked: flags.isShowingPictureInPicture,
+                click: () => media('pip')
+              }
+            ]
+          : [])
       )
     }
     if ((params.mediaType === 'video' || params.mediaType === 'audio') && params.srcURL && !params.srcURL.startsWith('blob:')) {
@@ -7400,6 +7466,8 @@ export class Browser {
         { label: `Save ${noun} As…`, click: () => this.saveAs(wc, params.srcURL) },
         { type: 'separator' }
       )
+    } else if (params.mediaType === 'video' || params.mediaType === 'audio') {
+      items.push({ type: 'separator' })
     }
     if (params.misspelledWord) {
       items.push(
@@ -7415,6 +7483,7 @@ export class Browser {
         { role: 'cut', enabled: params.editFlags.canCut },
         { role: 'copy', enabled: params.editFlags.canCopy },
         { role: 'paste', enabled: params.editFlags.canPaste },
+        { role: 'pasteAndMatchStyle', enabled: params.editFlags.canPaste },
         // For fields that block pasting: types the clipboard in, so the page's paste handler never sees it.
         {
           label: 'Force Paste',
@@ -7425,14 +7494,28 @@ export class Browser {
           }
         },
         { role: 'selectAll' },
+        { type: 'separator' },
+        ...(process.platform === 'linux' ? [] : [{ label: 'Emoji & Symbols', click: () => app.showEmojiPanel() }]),
+        ...speechItems(),
         { type: 'separator' }
       )
     } else if (params.selectionText.trim()) {
       const text = params.selectionText.trim()
       const short = text.length > 24 ? `${text.slice(0, 24)}…` : text
+      // A selected address ("example.com/page", a pasted link that isn't one): go there, as Chrome offers.
+      const address = text.length < 2000 && !/\s/.test(text) && looksLikeUrl(text) ? resolveInput(text) : null
+      const page = wc.getURL()
       items.push(
         { role: 'copy' },
+        ...(/^https?:/.test(page)
+          ? [{ label: 'Copy Link to Highlight', click: () => clipboard.writeText(textFragmentUrl(stripTracking(page), text)) }]
+          : []),
+        { type: 'separator' },
+        ...(address ? [{ label: `Go to “${short}”`, click: () => this.openTab(address, { afterTabId: tabId }) }] : []),
         { label: `Search ${searchEngineName()} for “${short}”`, click: () => this.openTab(searchUrl(text), { afterTabId: tabId }) },
+        ...(process.platform === 'darwin' ? [{ label: `Look Up “${short}”`, click: () => wc.showDefinitionForSelection() }] : []),
+        ...shareItems({ texts: [text] }),
+        ...speechItems(),
         { type: 'separator' }
       )
     }
@@ -7455,6 +7538,8 @@ export class Browser {
             : []),
         { label: 'Save Page As…', click: () => void this.savePageAs() },
         { label: 'Print…', click: () => this.printPage(wc) },
+        { label: 'Capture…', click: () => void this.startCapture() },
+        ...(/^https?:/.test(wc.getURL()) ? shareItems({ urls: [stripTracking(wc.getURL())] }) : []),
         {
           label: 'View Page Source',
           enabled: /^(https?|file):/.test(wc.getURL()),

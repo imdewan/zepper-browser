@@ -30,3 +30,17 @@ export function escapeSpaces(url: string): string {
     return url.replace(/\s/g, '%20')
   }
 }
+
+/**
+ * A link to a page that scrolls to and marks some text on it (a text fragment, as Chrome's "Copy Link to
+ * Highlight" makes): the whole text when it's short, otherwise its first and last few words.
+ */
+export function textFragmentUrl(pageUrl: string, selection: string): string {
+  const text = selection.replace(/\s+/g, ' ').trim()
+  // The spec's own separators (- , &) have to be escaped too.
+  const escape = (part: string): string => encodeURIComponent(part).replace(/-/g, '%2D').replace(/,/g, '%2C')
+  const words = text.split(' ')
+  const fragment =
+    text.length <= 80 || words.length <= 10 ? escape(text) : `${escape(words.slice(0, 5).join(' '))},${escape(words.slice(-5).join(' '))}`
+  return `${pageUrl.split('#')[0]}#:~:text=${fragment}`
+}

@@ -8,6 +8,8 @@ Notable changes to Zepper. The format follows [Keep a Changelog](https://keepach
 
 - **Filter fixes, for every Zepper at once.** If a filter list update breaks sites again, a fix can now reach everyone within the hour, without waiting for an update: Zepper checks a small file in its repository (`filter-fixes.json`), which can leave out rules or whole lists, or pause ad blocking. It can only ever take blocking away, never add it.
 
+- **More in the right-click menu, as in Chrome and Safari.** On selected text: Copy Link to Highlight, Go to (when it's an address), Look Up, Share and Speech. On links: Copy Link Text and Share. On images: Search Image with Google Lens and Share. On videos and audio: Loop, Show Controls and Picture in Picture. In text fields: Paste and Match Style, Emoji & Symbols and Speech. On the page: Capture and Share.
+
 ### Fixed
 
 - **A filter rule gone wrong could stop updates too.** Zepper's update check went through the ad blocker, and the rule that broke 0.2.5 also blocked it, so the update that fixed the rule couldn't arrive. Updates now come through a connection of their own that the ad blocker doesn't see.
