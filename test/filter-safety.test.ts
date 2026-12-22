@@ -3,7 +3,15 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { FiltersEngine, Request } from '@ghostery/adblocker'
 
-import { blockedByMistake, parseSafely, withoutUnreadableRules } from '../src/main/filter-safety'
+import {
+  NO_FIXES,
+  applyFixes,
+  blockedByMistake,
+  listDropped,
+  parseSafely,
+  readFixes,
+  withoutUnreadableRules
+} from '../src/main/filter-safety'
 
 /** One of uBlock Origin's rules from December 2026, with a header= option Ghostery's engine misreads. */
 const HEADER_RULE =
@@ -53,3 +61,26 @@ test('ordinary lists come through untouched', () => {
 function fromUrl(url: string): Request {
   return Request.fromRawDetails({ url, sourceUrl: 'https://example.org/', type: 'script' })
 }
+
+test('filter fixes are read strictly, and only ever take rules out', () => {
+  assert.deepEqual(readFixes(null), NO_FIXES)
+  assert.deepEqual(readFixes({ dropRules: 'x' }), NO_FIXES)
+  assert.deepEqual(readFixes({ dropRules: ['to=com|de|in', 7, '  '], dropLists: ['filters-general.txt'], paused: 'yes' }), {
+    dropRules: ['to=com|de|in'],
+    dropLists: ['filters-general.txt'],
+    paused: false
+  })
+  const text = ['! to=com|de|in in a comment', HEADER_RULE, '||doubleclick.net^'].join('\n')
+  assert.equal(applyFixes(text, readFixes({ dropRules: ['header=X-Request-ID'] })), '! to=com|de|in in a comment\n||doubleclick.net^')
+  assert.equal(applyFixes(text, NO_FIXES), text)
+})
+
+test('a fix leaves a list out by its CDN name or part of its address', () => {
+  const fixes = readFixes({ dropLists: ['ublock-badware', 'filters-general.txt'] })
+  assert.equal(listDropped(fixes, { cdn: 'ublock-badware' }), true)
+  assert.equal(listDropped(fixes, { cdn: 'ublock-filters' }), false)
+  assert.equal(
+    listDropped(fixes, { url: 'https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters-general.txt' }),
+    true
+  )
+})

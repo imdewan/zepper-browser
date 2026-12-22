@@ -4,7 +4,7 @@ import { FiltersEngine, Request } from '@ghostery/adblocker'
  * uBlock Origin's options that take a pattern (`header=`, `ipaddress=`). Ghostery's engine can't apply
  * them, and misreads a rule that has one: the `$` and `|` in its pattern end up in the address it
  * matches. In December 2026 that turned one of uBlock Origin's rules into one that blocked almost any
- * address with "de" or "in" in it (YouTube's own scripts and videos, fast.com, public libraries).
+ * address with "de" in it (YouTube's own scripts and videos, fast.com, public libraries).
  */
 const UNREADABLE_OPTION = /[$,](?:header|ipaddress)=/
 
@@ -87,4 +87,50 @@ export function parseSafely<T extends FiltersEngine>(
   }
   warn('[adblock] the new lists block ordinary requests; keeping the engine in use')
   return null
+}
+
+/**
+ * The filter fixes: rules and lists to leave out, or ad blocking paused, for every Zepper at once
+ * (filter-fixes.json in Zepper's repository, which each one checks every hour). They can only take
+ * blocking away, never add it.
+ */
+export interface FilterFixes {
+  /** Rules containing any of these are left out. */
+  dropRules: string[]
+  /** Lists to leave out: a Ghostery CDN list's name ("ublock-badware"), or part of a list's address ("filters-general.txt"). */
+  dropLists: string[]
+  /** Ad blocking off everywhere until this is false again. */
+  paused: boolean
+}
+
+export const NO_FIXES: FilterFixes = { dropRules: [], dropLists: [], paused: false }
+
+const strings = (value: unknown): string[] =>
+  Array.isArray(value)
+    ? value
+        .filter((v): v is string => typeof v === 'string')
+        .map((v) => v.trim())
+        .filter((v) => v.length >= 3 && v.length <= 2000)
+        .slice(0, 500)
+    : []
+
+/** The fixes in a file, read strictly: anything not as expected counts as no fix. */
+export function readFixes(json: unknown): FilterFixes {
+  if (!json || typeof json !== 'object' || Array.isArray(json)) return NO_FIXES
+  const fixes = json as Record<string, unknown>
+  return { dropRules: strings(fixes['dropRules']), dropLists: strings(fixes['dropLists']), paused: fixes['paused'] === true }
+}
+
+/** The lists without the rules the fixes leave out (comments stay). */
+export function applyFixes(text: string, fixes: FilterFixes): string {
+  if (fixes.dropRules.length === 0) return text
+  return text
+    .split('\n')
+    .filter((line) => line.startsWith('!') || !fixes.dropRules.some((rule) => line.includes(rule)))
+    .join('\n')
+}
+
+/** Whether the fixes leave a list out (by its Ghostery CDN name, or part of its address). */
+export function listDropped(fixes: FilterFixes, source: { cdn: string } | { url: string }): boolean {
+  return fixes.dropLists.some((drop) => ('cdn' in source ? source.cdn === drop : source.url.includes(drop)))
 }

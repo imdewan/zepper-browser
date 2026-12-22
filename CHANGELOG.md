@@ -4,11 +4,19 @@ Notable changes to Zepper. The format follows [Keep a Changelog](https://keepach
 
 ## [Unreleased]
 
+### Added
+
+- **Filter fixes, for every Zepper at once.** If a filter list update breaks sites again, a fix can now reach everyone within the hour, without waiting for an update: Zepper checks a small file in its repository (`filter-fixes.json`), which can leave out rules or whole lists, or pause ad blocking. It can only ever take blocking away, never add it.
+
+### Fixed
+
+- **A filter rule gone wrong could stop updates too.** Zepper's update check went through the ad blocker, and the rule that broke 0.2.5 also blocked it, so the update that fixed the rule couldn't arrive. Updates now come through a connection of their own that the ad blocker doesn't see.
+
 ## [0.2.6] - 2026-12-23
 
 ### Fixed
 
-- **Videos, speed tests and many sites stopped loading** after the filter lists updated on 23 December. Some of uBlock Origin's new rules use options Zepper's ad blocker can't read (`header=`, `ipaddress=`), and it read one as blocking almost any address with "de" or "in" in it: YouTube's own scripts and videos, fast.com's servers and public libraries. Those rules are now left out. As a safeguard, a filter update that would block a site's own scripts and videos, or a public library, has the rules that do left out; if they can't be found, Zepper keeps the filters it had.
+- **Videos, speed tests and many sites stopped loading** after the filter lists updated on 23 December. Some of uBlock Origin's new rules use options Zepper's ad blocker can't read (`header=`, `ipaddress=`), and it read one as blocking almost any address with "de" in it (in any case): YouTube's own scripts and videos, fast.com's servers and public libraries. Those rules are now left out. As a safeguard, a filter update that would block a site's own scripts and videos, or a public library, has the rules that do left out; if they can't be found, Zepper keeps the filters it had.
 
 ## [0.2.5] - 2026-12-12
 

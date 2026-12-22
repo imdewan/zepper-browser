@@ -1,4 +1,4 @@
-import { app, net } from 'electron'
+import { app } from 'electron'
 import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { accessSync, chmodSync, constants, createWriteStream, existsSync, writeFileSync } from 'node:fs'
@@ -6,6 +6,7 @@ import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import type { UpdateStatus } from '@shared/types'
+import { fetchForZepper } from './zepper-fetch'
 
 /**
  * Updates, the way Chrome does them: Zepper checks GitHub Releases in the background, downloads a
@@ -154,7 +155,8 @@ export class Updater {
     this.busy = true
     if (manual) this.set({ state: 'checking' })
     try {
-      const response = await net.fetch(`${this.feed}/${LINUX ? LINUX_FEED_FILE : FEED_FILE}`, { cache: 'no-store' })
+      // Out of the ad blocker's way (zepper-fetch.ts).
+      const response = await fetchForZepper(`${this.feed}/${LINUX ? LINUX_FEED_FILE : FEED_FILE}`)
       if (!response.ok) throw new Error(`The update feed answered ${response.status}`)
       const release = parseFeed(await response.text())
       if (!release) throw new Error('The update feed couldn’t be read')
@@ -205,7 +207,7 @@ export class Updater {
     await mkdir(this.dir, { recursive: true })
     const zip = join(this.dir, release.file)
     this.set({ state: 'downloading', version: release.version, progress: 0 })
-    const response = await net.fetch(`${this.feed}/${encodeURIComponent(release.file)}`, { cache: 'no-store' })
+    const response = await fetchForZepper(`${this.feed}/${encodeURIComponent(release.file)}`)
     if (!response.ok || !response.body) throw new Error(`The download answered ${response.status}`)
     const hash = createHash('sha512')
     const out = createWriteStream(zip)

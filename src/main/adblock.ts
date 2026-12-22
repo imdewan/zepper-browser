@@ -9,18 +9,25 @@ import {
   type Session,
   type WebFrameMain
 } from 'electron'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { readFile, readdir, stat, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { parse } from 'tldts-experimental'
 import type { Protection } from '@shared/settings'
 import { HttpsUpgrades, cleanLink } from './shields'
-import { blockedByMistake, parseSafely } from './filter-safety'
+import { NO_FIXES, applyFixes, blockedByMistake, listDropped, parseSafely, readFixes, type FilterFixes } from './filter-safety'
+import { fetchForZepper } from './zepper-fetch'
 
 /** As uBlock Origin's quick fixes, where its YouTube rules are, expire. */
 const REFRESH_AFTER_MS = 8 * 60 * 60 * 1000
-/** How often a running Zepper (it can stay open for days) looks whether its lists are due. */
+/** How often a running Zepper (it can stay open for days) looks whether its lists are due, and for filter fixes. */
 const CHECK_EVERY_MS = 60 * 60 * 1000
+/** The filter fixes (see FilterFixes), checked soon after starting and then with the lists. */
+const FIXES_URL =
+  (!app.isPackaged && process.env['ZEPPER_FILTER_FIXES_URL']) ||
+  'https://raw.githubusercontent.com/imdewan/zepper-browser/main/filter-fixes.json'
+const FIXES_FILE = 'filter-fixes.json'
+const FIXES_FIRST_CHECK_MS = 15_000
 
 /**
  * Ghostery's copies of uBlock Origin's lists, EasyList and EasyPrivacy, kept current and prepared for
@@ -85,7 +92,7 @@ const COOKIE_LISTS: ListSource[] = [
  */
 type EngineKind = 'base' | 'firstParty' | 'cookies'
 /** Raised when what goes into an engine changes, so the ones saved before are built again. */
-const ENGINE_REVISION = 5
+const ENGINE_REVISION = 6
 const ENGINES: Record<EngineKind, { lists: (ListSource & { optional?: boolean })[]; file: string }> = {
   base: { lists: LISTS, file: `adblock-r${ENGINE_REVISION}.bin` },
   firstParty: { lists: FIRST_PARTY_LISTS, file: `adblock-r${ENGINE_REVISION}-1p.bin` },
@@ -98,6 +105,11 @@ const ENGINES: Record<EngineKind, { lists: (ListSource & { optional?: boolean })
  * (its ad breaks, ad pings, log_event).
  */
 const FULL_BLOCKING_SITES = new Set(['youtube.com', 'youtube-nocookie.com'])
+
+/** A filter fix's identity, for knowing what an engine was built with. */
+function revisionOf(fixes: FilterFixes): string {
+  return createHash('sha256').update(JSON.stringify(fixes)).digest('hex').slice(0, 16)
+}
 
 /** Downloads under way or just done: engines built one after another share their lists. */
 const downloads = new Map<string, Promise<string>>()
@@ -383,6 +395,9 @@ export class AdBlock {
   private annoyances = false
   private started = false
   private refreshing = false
+  /** The filter fixes in force, and their revision (what the engines were built with). */
+  private fixes: FilterFixes = NO_FIXES
+  private fixesRevision = revisionOf(NO_FIXES)
   /** The other protections (see shields.ts), each switchable in Settings › Privacy. */
   private protections = { httpsUpgrade: true, cleanLinks: true, crossSiteCookies: true }
   readonly https = new HttpsUpgrades()
@@ -428,8 +443,15 @@ export class AdBlock {
         }
       })
       .catch(() => {})
+    // The fixes last seen, so the engines saved with them are used.
+    try {
+      this.setFixes(readFixes(JSON.parse(await readFile(join(app.getPath('userData'), FIXES_FILE), 'utf8'))))
+    } catch {
+      // None yet.
+    }
     for (const kind of this.kinds()) this.engines[kind] ??= await this.load(kind)
     this.shareResources()
+    setTimeout(() => void this.refresh(), FIXES_FIRST_CHECK_MS).unref()
     setInterval(() => void this.refresh(), CHECK_EVERY_MS).unref()
   }
 
@@ -454,8 +476,10 @@ export class AdBlock {
     if (this.refreshing) return
     this.refreshing = true
     try {
+      // New fixes are built in at once, whether or not the lists are due.
+      const fixed = await this.checkFixes()
       for (const kind of this.kinds()) {
-        if (!(await this.cacheIsStale(this.cachePath(kind)))) continue
+        if (!fixed && !(await this.cacheIsStale(this.cachePath(kind)))) continue
         const engine = await this.build(kind)
         // Unless cookie banners were allowed again meanwhile.
         if (engine && this.kinds().includes(kind)) this.engines[kind] = engine
@@ -475,7 +499,10 @@ export class AdBlock {
     try {
       const file = await readFile(this.cachePath(kind))
       const length = file.readUInt32LE(0)
-      const methodRules = JSON.parse(file.subarray(4, 4 + length).toString()) as string[]
+      const saved = JSON.parse(file.subarray(4, 4 + length).toString()) as { methodRules: string[]; fixes: string }
+      // Built before the fixes in force: built again.
+      if (saved.fixes !== this.fixesRevision) return null
+      const methodRules = saved.methodRules
       const blocker = ElectronBlocker.deserialize(new Uint8Array(file.subarray(4 + length)))
       // One that blocks ordinary requests (see filter-safety.ts) is built again.
       if (blockedByMistake(blocker).length > 0) return null
@@ -488,8 +515,10 @@ export class AdBlock {
   /** An engine from the lists as they are now, saved for next time (null if they can't be had). */
   private async build(kind: EngineKind): Promise<Engine | null> {
     try {
-      const [lists, resources] = await Promise.all([fetchLists(ENGINES[kind].lists), fetchResources()])
-      const { text, methodRules } = splitMethodRules(sparingYouTubesParse(lists.join('\n')))
+      const fixes = this.fixes
+      const sources = ENGINES[kind].lists.filter((source) => !listDropped(fixes, source))
+      const [lists, resources] = await Promise.all([fetchLists(sources), fetchResources()])
+      const { text, methodRules } = splitMethodRules(sparingYouTubesParse(applyFixes(lists.join('\n'), fixes)))
       // Without rules the engine can't read, or that would block ordinary requests; none at all if
       // those can't be told apart (the engine in use stays).
       const blocker = parseSafely(text, (lists) => ElectronBlocker.parse(lists))
@@ -502,7 +531,7 @@ export class AdBlock {
         const plain = await fetchResources(false)
         blocker.updateResources(plain, String(plain.length))
       }
-      const header = Buffer.from(JSON.stringify(methodRules))
+      const header = Buffer.from(JSON.stringify({ methodRules, fixes: revisionOf(fixes) }))
       const length = Buffer.alloc(4)
       length.writeUInt32LE(header.length)
       await writeFile(this.cachePath(kind), Buffer.concat([length, header, blocker.serialize()]))
@@ -598,7 +627,35 @@ export class AdBlock {
 
   /** Whether ad blocking applies to a page, by its top-level URL. */
   blocksOn(pageUrl: string | undefined): boolean {
-    return this.enabled && this.protects(pageUrl, 'ads')
+    return this.enabled && !this.fixes.paused && this.protects(pageUrl, 'ads')
+  }
+
+  private setFixes(fixes: FilterFixes): void {
+    this.fixes = fixes
+    this.fixesRevision = revisionOf(fixes)
+  }
+
+  /**
+   * The filter fixes as they are now (Zepper's repository, out of the ad blocker's way), kept for next
+   * time. True when they changed, so the engines are built again with them.
+   */
+  private async checkFixes(): Promise<boolean> {
+    let fixes: FilterFixes
+    try {
+      const response = await fetchForZepper(FIXES_URL)
+      if (!response.ok) return false
+      const text = await response.text()
+      if (text.length > 256_000) return false
+      fixes = readFixes(JSON.parse(text))
+    } catch {
+      // Unreachable, or not JSON: what's in force stays.
+      return false
+    }
+    if (revisionOf(fixes) === this.fixesRevision) return false
+    this.setFixes(fixes)
+    console.warn('[adblock] filter fixes changed', JSON.stringify(fixes))
+    await writeFile(join(app.getPath('userData'), FIXES_FILE), JSON.stringify(fixes)).catch(() => {})
+    return true
   }
 
   /** Whether a site's protections (or one of them) are on; they're turned off per site from the lock icon. */

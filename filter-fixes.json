@@ -1,0 +1,6 @@
+{
+  "about": "Zepper's filter fixes: every Zepper (0.2.7 and later) reads this file within an hour, and soon after starting. dropRules leaves out rules containing any of the texts; dropLists leaves out lists (a Ghostery CDN name, or part of an address); paused turns ad blocking off everywhere. They only ever take blocking away. See docs/ARCHITECTURE.md.",
+  "dropRules": [],
+  "dropLists": [],
+  "paused": false
+}
