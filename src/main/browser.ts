@@ -7240,14 +7240,14 @@ export class Browser {
       )
     }
     if (params.mediaType === 'video' || params.mediaType === 'audio') {
-      // What Chrome offers on a player: the page's own element, found where you clicked.
+      // What Chrome offers on a player (the page's own element, found where you clicked), then its file.
       const flags = params.mediaFlags
       const media = (action: 'loop' | 'controls' | 'pip'): void => {
         const frame = params.frame && !params.frame.isDestroyed() ? params.frame : wc.mainFrame
         const isMain = frame === wc.mainFrame
         void frame.executeJavaScript(mediaActionScript(action, isMain ? params.x : -1, isMain ? params.y : -1), true).catch(() => {})
       }
-      items.push(
+      const player: MenuItemConstructorOptions[] = [
         ...(flags.canLoop ? [{ label: 'Loop', type: 'checkbox' as const, checked: flags.isLooping, click: () => media('loop') }] : []),
         ...(flags.canToggleControls
           ? [{ label: 'Show Controls', type: 'checkbox' as const, checked: flags.isControlsVisible, click: () => media('controls') }]
@@ -7262,18 +7262,18 @@ export class Browser {
               }
             ]
           : [])
-      )
-    }
-    if ((params.mediaType === 'video' || params.mediaType === 'audio') && params.srcURL && !params.srcURL.startsWith('blob:')) {
+      ]
       const noun = params.mediaType === 'video' ? 'Video' : 'Audio'
-      items.push(
-        { label: `Open ${noun} in New Tab`, click: () => this.openTab(params.srcURL, { background: true, afterTabId: tabId }) },
-        { label: `Copy ${noun} Address`, click: () => clipboard.writeText(params.srcURL) },
-        { label: `Save ${noun} As…`, click: () => this.saveAs(wc, params.srcURL) },
-        { type: 'separator' }
-      )
-    } else if (params.mediaType === 'video' || params.mediaType === 'audio') {
-      items.push({ type: 'separator' })
+      const file: MenuItemConstructorOptions[] =
+        params.srcURL && !params.srcURL.startsWith('blob:')
+          ? [
+              { label: `Open ${noun} in New Tab`, click: () => this.openTab(params.srcURL, { background: true, afterTabId: tabId }) },
+              { label: `Copy ${noun} Address`, click: () => clipboard.writeText(params.srcURL) },
+              { label: `Save ${noun} As…`, click: () => this.saveAs(wc, params.srcURL) }
+            ]
+          : []
+      if (player.length && file.length) items.push(...player, { type: 'separator' }, ...file, { type: 'separator' })
+      else if (player.length || file.length) items.push(...player, ...file, { type: 'separator' })
     }
     if (params.misspelledWord) {
       items.push(
@@ -7305,7 +7305,8 @@ export class Browser {
         ...speechItems(),
         { type: 'separator' }
       )
-    } else if (params.selectionText.trim()) {
+    } else if (params.selectionText.trim() && !(params.linkURL && params.linkText.includes(params.selectionText.trim()))) {
+      // (On a Mac, right-clicking selects the word under the pointer: on a link, that's the link's menu.)
       const text = params.selectionText.trim()
       const short = text.length > 24 ? `${text.slice(0, 24)}…` : text
       // A selected address ("example.com/page", a pasted link that isn't one): go there, as Chrome offers.
