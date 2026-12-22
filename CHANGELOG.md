@@ -4,6 +4,8 @@ Notable changes to Zepper. The format follows [Keep a Changelog](https://keepach
 
 ## [Unreleased]
 
+## [0.2.7] - 2026-12-23
+
 ### Added
 
 - **Filter fixes, for every Zepper at once.** If a filter list update breaks sites again, a fix can now reach everyone within the hour, without waiting for an update: Zepper checks a small file in its repository (`filter-fixes.json`), which can leave out rules or whole lists, or pause ad blocking. It can only ever take blocking away, never add it.
@@ -482,7 +484,8 @@ The first public version.
 - Now-playing card, automatic picture-in-picture and opt-in Widevine for protected video.
 - Print, Save Page As, Export as PDF, a PDF viewer, per-site zoom and the usual browser shortcuts.
 
-[Unreleased]: https://github.com/imdewan/zepper-browser/compare/v0.2.6...HEAD
+[Unreleased]: https://github.com/imdewan/zepper-browser/compare/v0.2.7...HEAD
+[0.2.7]: https://github.com/imdewan/zepper-browser/compare/v0.2.6...v0.2.7
 [0.2.6]: https://github.com/imdewan/zepper-browser/compare/v0.2.5...v0.2.6
 [0.2.5]: https://github.com/imdewan/zepper-browser/compare/v0.2.4...v0.2.5
 [0.2.4]: https://github.com/imdewan/zepper-browser/compare/v0.2.3...v0.2.4
