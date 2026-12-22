@@ -4,6 +4,8 @@ Notable changes to Zepper. The format follows [Keep a Changelog](https://keepach
 
 ## [Unreleased]
 
+## [0.2.6] - 2026-12-23
+
 ### Fixed
 
 - **Videos, speed tests and many sites stopped loading** after the filter lists updated on 23 December. Some of uBlock Origin's new rules use options Zepper's ad blocker can't read (`header=`, `ipaddress=`), and it read one as blocking almost any address with "de" or "in" in it: YouTube's own scripts and videos, fast.com's servers and public libraries. Those rules are now left out. As a safeguard, a filter update that would block a site's own scripts and videos, or a public library, has the rules that do left out; if they can't be found, Zepper keeps the filters it had.
@@ -466,7 +468,8 @@ The first public version.
 - Now-playing card, automatic picture-in-picture and opt-in Widevine for protected video.
 - Print, Save Page As, Export as PDF, a PDF viewer, per-site zoom and the usual browser shortcuts.
 
-[Unreleased]: https://github.com/imdewan/zepper-browser/compare/v0.2.5...HEAD
+[Unreleased]: https://github.com/imdewan/zepper-browser/compare/v0.2.6...HEAD
+[0.2.6]: https://github.com/imdewan/zepper-browser/compare/v0.2.5...v0.2.6
 [0.2.5]: https://github.com/imdewan/zepper-browser/compare/v0.2.4...v0.2.5
 [0.2.4]: https://github.com/imdewan/zepper-browser/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/imdewan/zepper-browser/compare/v0.2.2...v0.2.3
