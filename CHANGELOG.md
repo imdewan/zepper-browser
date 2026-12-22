@@ -10,6 +10,10 @@ Notable changes to Zepper. The format follows [Keep a Changelog](https://keepach
 
 - **More in the right-click menu, as in Chrome and Safari.** On selected text: Copy Link to Highlight, Go to (when it's an address), Look Up, Share and Speech. On links: Copy Link Text and Share. On images: Search Image with Google Lens and Share. On videos and audio: Loop, Show Controls and Picture in Picture. In text fields: Paste and Match Style, Emoji & Symbols and Speech. On the page: Capture and Share.
 
+### Removed
+
+- **Easels.** A drawing canvas is better served by a site made for it, such as [Excalidraw](https://excalidraw.com), and Zepper is smaller without one. Easel tabs no longer open; what you drew stays on disk, in the `easels` folder of Zepper's data folder (each easel's items as JSON, with its images).
+
 ### Fixed
 
 - **A filter rule gone wrong could stop updates too.** Zepper's update check went through the ad blocker, and the rule that broke 0.2.5 also blocked it, so the update that fixed the rule couldn't arrive. Updates now come through a connection of their own that the ad blocker doesn't see.

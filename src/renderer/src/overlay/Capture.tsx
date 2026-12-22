@@ -206,12 +206,6 @@ export function CaptureResult({ result, onDismiss }: { result: CaptureResultInfo
           >
             Retake
           </button>
-          <button
-            title="Put it on an Easel (it can be taken again later)"
-            onClick={(e) => zepper.send({ type: 'capture.toEasel', anchor: rectOf(e.currentTarget) })}
-          >
-            Add to Easel
-          </button>
         </div>
       </div>
       <button

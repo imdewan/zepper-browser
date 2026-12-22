@@ -17,7 +17,7 @@ test('pages, files and Zepper’s own addresses are not app links', () => {
     'data:text/html,hi',
     'file:///etc/hosts',
     'javascript:alert(1)',
-    'zepper://easel/1',
+    'zepper://newtab',
     '',
     'x'
   ])
