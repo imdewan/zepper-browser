@@ -4,6 +4,10 @@ Notable changes to Zepper. The format follows [Keep a Changelog](https://keepach
 
 ## [Unreleased]
 
+### Fixed
+
+- **Videos, speed tests and many sites stopped loading** after the filter lists updated on 23 December. Some of uBlock Origin's new rules use options Zepper's ad blocker can't read (`header=`, `ipaddress=`), and it read one as blocking almost any address with "de" or "in" in it: YouTube's own scripts and videos, fast.com's servers and public libraries. Those rules are now left out. As a safeguard, a filter update that would block a site's own scripts and videos, or a public library, has the rules that do left out; if they can't be found, Zepper keeps the filters it had.
+
 ## [0.2.5] - 2026-12-12
 
 ### Changed

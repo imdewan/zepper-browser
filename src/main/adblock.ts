@@ -15,6 +15,7 @@ import { join } from 'node:path'
 import { parse } from 'tldts-experimental'
 import type { Protection } from '@shared/settings'
 import { HttpsUpgrades, cleanLink } from './shields'
+import { blockedByMistake, parseSafely } from './filter-safety'
 
 /** As uBlock Origin's quick fixes, where its YouTube rules are, expire. */
 const REFRESH_AFTER_MS = 8 * 60 * 60 * 1000
@@ -84,7 +85,7 @@ const COOKIE_LISTS: ListSource[] = [
  */
 type EngineKind = 'base' | 'firstParty' | 'cookies'
 /** Raised when what goes into an engine changes, so the ones saved before are built again. */
-const ENGINE_REVISION = 4
+const ENGINE_REVISION = 5
 const ENGINES: Record<EngineKind, { lists: (ListSource & { optional?: boolean })[]; file: string }> = {
   base: { lists: LISTS, file: `adblock-r${ENGINE_REVISION}.bin` },
   firstParty: { lists: FIRST_PARTY_LISTS, file: `adblock-r${ENGINE_REVISION}-1p.bin` },
@@ -475,7 +476,10 @@ export class AdBlock {
       const file = await readFile(this.cachePath(kind))
       const length = file.readUInt32LE(0)
       const methodRules = JSON.parse(file.subarray(4, 4 + length).toString()) as string[]
-      return this.engine(ElectronBlocker.deserialize(new Uint8Array(file.subarray(4 + length))), methodRules)
+      const blocker = ElectronBlocker.deserialize(new Uint8Array(file.subarray(4 + length)))
+      // One that blocks ordinary requests (see filter-safety.ts) is built again.
+      if (blockedByMistake(blocker).length > 0) return null
+      return this.engine(blocker, methodRules)
     } catch {
       return null
     }
@@ -486,7 +490,10 @@ export class AdBlock {
     try {
       const [lists, resources] = await Promise.all([fetchLists(ENGINES[kind].lists), fetchResources()])
       const { text, methodRules } = splitMethodRules(sparingYouTubesParse(lists.join('\n')))
-      const blocker = ElectronBlocker.parse(text)
+      // Without rules the engine can't read, or that would block ordinary requests; none at all if
+      // those can't be told apart (the engine in use stays).
+      const blocker = parseSafely(text, (lists) => ElectronBlocker.parse(lists))
+      if (!blocker) return null
       try {
         blocker.updateResources(resources, String(resources.length))
       } catch (error) {
